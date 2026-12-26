@@ -277,7 +277,7 @@ const chips = (genres, cls = '') => genres.slice(0, 4).map((x) => `<span class="
 function cover(g) {
   const img = g.images.cover || g.images.hero;
   return img
-    ? `<img src="${esc(img)}" alt="" loading="lazy" class="${g.images.cover ? '' : 'crop'}">`
+    ? `<img src="${esc(img)}" alt="" loading="lazy">`
     : `<div class="cover-fallback">${g.images.icon ? `<img src="${esc(g.images.icon)}" alt="">` : ''}<span>${esc(g.name)}</span></div>`;
 }
 

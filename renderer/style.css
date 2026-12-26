@@ -151,7 +151,6 @@ select {
   transition: translate .25s, box-shadow .25s; outline: 0;
 }
 .card > img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.card > img.crop { object-position: 30% center; }
 .card:hover, .card:focus-visible { translate: 0 -5px; box-shadow: 0 22px 44px -14px color-mix(in srgb, var(--c1) 80%, transparent), 0 0 0 2px color-mix(in srgb, var(--c1) 70%, transparent); }
 .card-info {
   position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 14px 12px; display: flex; flex-direction: column; gap: 2px;

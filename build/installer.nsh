@@ -7,14 +7,22 @@
   ; shortcuts from the old name (GameCenter) point to an exe that no longer exists
   Delete "$DESKTOP\GameCenter.lnk"
   Delete "$SMPROGRAMS\GameCenter.lnk"
-  CreateShortCut "$DESKTOP\Ludora.lnk" "$INSTDIR\Ludora.exe" "" "$INSTDIR\resources\icon.ico" 0
-  WinShell::SetLnkAUMI "$DESKTOP\Ludora.lnk" "com.gamecenter.app"
-  CreateShortCut "$SMPROGRAMS\Ludora.lnk" "$INSTDIR\Ludora.exe" "" "$INSTDIR\resources\icon.ico" 0
-  WinShell::SetLnkAUMI "$SMPROGRAMS\Ludora.lnk" "com.gamecenter.app"
+  ; an update keeps the user's shortcuts where they are (recreating one moves it on the desktop)
+  ${IfNot} ${FileExists} "$DESKTOP\Ludora.lnk"
+    CreateShortCut "$DESKTOP\Ludora.lnk" "$INSTDIR\Ludora.exe" "" "$INSTDIR\resources\icon.ico" 0
+    WinShell::SetLnkAUMI "$DESKTOP\Ludora.lnk" "com.gamecenter.app"
+  ${EndIf}
+  ${IfNot} ${FileExists} "$SMPROGRAMS\Ludora.lnk"
+    CreateShortCut "$SMPROGRAMS\Ludora.lnk" "$INSTDIR\Ludora.exe" "" "$INSTDIR\resources\icon.ico" 0
+    WinShell::SetLnkAUMI "$SMPROGRAMS\Ludora.lnk" "com.gamecenter.app"
+  ${EndIf}
   WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "DisplayIcon" "$INSTDIR\resources\icon.ico"
 !macroend
 
 !macro customUnInstall
-  Delete "$DESKTOP\Ludora.lnk"
-  Delete "$SMPROGRAMS\Ludora.lnk"
+  ; during an update the new version reuses the shortcuts; only a real uninstall removes them
+  ${IfNot} ${isUpdated}
+    Delete "$DESKTOP\Ludora.lnk"
+    Delete "$SMPROGRAMS\Ludora.lnk"
+  ${EndIf}
 !macroend

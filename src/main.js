@@ -121,7 +121,8 @@ function view(g) {
 const needsFetch = (s) => !s.meta
   || (s.meta.lang && s.meta.lang !== config.lang)
   || (!s.meta.steamAppId && !s.meta.wikiTried) // retry once for games marked "not found" before the Wikipedia fallback existed
-  || Object.values(s.images || {}).some((p) => !fs.existsSync(p));
+  || Object.values(s.images || {}).some((p) => !fs.existsSync(p))
+  || (config.online && s.meta.steamAppId && !s.images?.cover && Date.now() - (s.meta.coverTried || 0) > 864e5); // no cover yet: try again once a day
 
 const push = (g) => win?.webContents.send('game:updated', view(g));
 const pushAll = () => win?.webContents.send('library:changed', scanned.map(view));
@@ -163,6 +164,7 @@ async function enrich(g, force = false) {
       const id = s.custom.steamAppId || g.steamAppId || s.meta?.steamAppId || await md.findSteamId(g.name);
       meta = id ? await md.fetchSteamDetails(id, config.lang) : null;
       if (meta) s.images = { ...s.images, ...await md.fetchSteamImages(id, dir, meta, s.images) }; // only missing images are downloaded
+      if (meta && !s.images.cover) meta.coverTried = Date.now();
       // hide programs that came from Steam automatically (Wallpaper Engine etc.) once; the user can undo it in Hidden
       if (meta?.isSoftware && !g.shortcut && s.hidden === undefined) s.hidden = true;
     }
@@ -184,9 +186,12 @@ async function enrich(g, force = false) {
   push(g);
 }
 
+let enriching = 0;
+let lastEnrich = 0;
 async function enrichAll(list) {
   const q = [...list];
-  await Promise.all([1, 2, 3].map(async () => { while (q.length) await enrich(q.shift()); }));
+  enriching++;
+  try { await Promise.all([1, 2, 3].map(async () => { while (q.length) await enrich(q.shift()); })); } finally { enriching--; lastEnrich = Date.now(); }
 }
 
 // If games were installed/removed or Steam playtimes changed, send the whole list to the UI.
@@ -206,6 +211,10 @@ function scan() {
         pushAll();
         enrichAll(scanned.filter((g) => needsFetch(entry(g.key))));
         for (const k of [...exeCache.keys()]) if (!scanned.some((g) => g.key === k)) exeCache.delete(k);
+      } else if (config.online && !enriching && Date.now() - lastEnrich > 5 * 60000) {
+        // info that couldn't be fetched (connection error, or Steam's limit of about 200 requests per 5 minutes in a big library)
+        const missing = scanned.filter((g) => needsFetch(entry(g.key)));
+        if (missing.length) enrichAll(missing);
       }
     } finally { scanning = null; }
     return scanned.map(view);

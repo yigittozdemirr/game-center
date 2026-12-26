@@ -4,7 +4,8 @@ const path = require('path');
 const { norm } = require('./scanner');
 
 const STORE = 'https://store.steampowered.com';
-const CDN = 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps';
+const ASSETS = 'https://shared.fastly.steamstatic.com/store_item_assets';
+const CDN = `${ASSETS}/steam/apps`;
 
 // Wikimedia asks clients to identify themselves (no personal data)
 const WIKI_HEADERS = { 'User-Agent': 'Ludora/1.0 (Windows desktop game launcher)', 'Api-User-Agent': 'Ludora/1.0 (Windows desktop game launcher)' };
@@ -161,19 +162,35 @@ async function download(url, file, headers) {
   return true;
 }
 
+// Newer games no longer have their library art at the fixed address (404); Steam's asset list has the current one. No key needed.
+async function fetchSteamAssets(appId) {
+  const input = { ids: [{ appid: +appId }], context: { language: 'english', country_code: 'US' }, data_request: { include_assets: true } };
+  const r = await getJson(`https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(JSON.stringify(input))}`);
+  const a = r.response?.store_items?.[0]?.assets || {};
+  const urls = (...names) => names.filter((n) => n && a.asset_url_format).map((n) => `${ASSETS}/${a.asset_url_format.replace('${FILENAME}', () => n)}`);
+  return {
+    hero: urls(a.library_hero),
+    cover: urls(a.library_capsule_2x, a.library_capsule, a.hero_capsule_2x, a.hero_capsule), // hero_capsule: the store's portrait picture
+  };
+}
+
 // Downloads a game's banner/cover/logo into the cache. Returns { hero, cover, logo } file paths
 // have: images already downloaded (not re-downloaded when the language changes)
 async function fetchSteamImages(appId, dir, meta, have = {}) {
   const out = {};
-  const tryAll = async (kind, file, urls) => {
+  let list;
+  const assets = () => (list ||= fetchSteamAssets(appId).catch(() => ({ hero: [], cover: [] }))); // asked only if the fixed address fails
+  const tryAll = async (kind, file, urls, more = () => []) => {
     if (have[kind]) return;
-    for (const u of urls.filter(Boolean)) {
-      try { if (await download(u, path.join(dir, file))) { out[kind] = path.join(dir, file); return; } } catch { /* try the next one */ }
+    for (const next of [() => urls, more]) {
+      for (const u of (await next()).filter(Boolean)) {
+        try { if (await download(u, path.join(dir, file))) { out[kind] = path.join(dir, file); return; } } catch { /* try the next one */ }
+      }
     }
   };
   await Promise.all([
-    tryAll('hero', 'hero.jpg', [`${CDN}/${appId}/library_hero.jpg`, meta?.background, meta?.headerImage]),
-    tryAll('cover', 'cover.jpg', [`${CDN}/${appId}/library_600x900_2x.jpg`, `${CDN}/${appId}/library_600x900.jpg`]),
+    tryAll('hero', 'hero.jpg', [`${CDN}/${appId}/library_hero.jpg`], async () => [...(await assets()).hero, meta?.background, meta?.headerImage]),
+    tryAll('cover', 'cover.jpg', [`${CDN}/${appId}/library_600x900_2x.jpg`, `${CDN}/${appId}/library_600x900.jpg`], async () => (await assets()).cover),
     tryAll('logo', 'logo.png', [`${CDN}/${appId}/logo.png`]),
   ]);
   return out;
