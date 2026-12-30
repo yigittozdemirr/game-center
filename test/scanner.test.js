@@ -3,7 +3,10 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { parseVdf, scanFolder, merge, norm, fromLaunchers, steamStats, hideOff } = require('../src/scanner');
+const {
+  parseVdf, scanFolder, merge, norm, fromLaunchers, fromUninstall, dropCopies, niceName, combine, steamStats, steamArt, steamAchievements, scanEpic, hideOff,
+  steamManifests, scanSteam, notInstalled,
+} = require('../src/scanner');
 
 test("a disabled platform's games don't come back through shortcuts in extra folders", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gco-'));
@@ -97,4 +100,105 @@ test("palette finds the dominant color", () => {
   for (let i = 0; i < w * h * 4; i += 4) { buf[i] = 20; buf[i + 1] = 30; buf[i + 2] = 230; buf[i + 3] = 255; } // BGRA: red
   const p = palette(buf, w, h);
   assert.equal(p.primary, '#e61e14');
+});
+
+const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ludora-scan-')); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
+
+test('names in other scripts stay different games', () => {
+  assert.equal(new Set(['原神', '崩坏', 'Ведьмак 3', 'Ведьмак 2'].map(norm)).size, 4);
+  assert.equal(norm('Pokémon Café'), 'pokemoncafe');
+});
+
+test('added files get a readable name; folder games keep the key their playtime is stored under', (t) => {
+  assert.equal(niceName('D:\\Hollow Knight\\hollow_knight.exe'), 'Hollow Knight');
+  assert.equal(niceName('D:\\Some Game\\bin\\win64\\game.exe'), 'Some Game');
+  assert.equal(niceName('D:\\Foo\\Binaries\\Win64\\Foo-Win64-Shipping.exe'), 'Foo');
+  assert.equal(niceName('D:\\Oyunlar\\OMORI.exe'), 'OMORI');
+  assert.equal(niceName('D:\\x\\My Game.lnk'), 'My Game');
+  const dir = path.join(tmp(t), 'Cool Game');
+  fs.mkdirSync(dir);
+  const exe = path.join(dir, 'Game-Win64-Shipping.exe');
+  fs.writeFileSync(exe, '');
+  assert.equal(combine({ folders: [dir] }, [], () => ({}))[0].key, 'file:gamewin64shipping');
+  const [added] = combine({ files: [exe, path.join(dir, 'deleted.exe')], off: ['steam'] }, [], () => ({}));
+  assert.deepEqual([added.key, added.name, added.added], ['file:coolgame', 'Cool Game', exe]);
+});
+
+test('Riot, Battle.net, Rockstar and Roblox games are found by their uninstall entries', () => {
+  const entries = [
+    { name: 'League of Legends', dir: 'C:/Riot Games/League of Legends', icon: 'C:\\ProgramData\\lol.ico', uninstall: '"C:\\Riot Games\\Riot Client\\RiotClientServices.exe" --uninstall-product=league_of_legends --uninstall-patchline=live' },
+    { name: 'Battle.net', dir: 'C:\\Battle.net', icon: '', uninstall: 'x' },
+    { name: 'Overwatch', dir: 'C:\\Overwatch', icon: '', uninstall: '"C:\\ProgramData\\Battle.net\\Agent\\Blizzard Uninstaller.exe" --lang=enUS --uid=prometheus --displayname="Overwatch"' },
+    { name: 'New Game', dir: 'C:\\New', icon: '', uninstall: '"C:\\ProgramData\\Battle.net\\Agent\\Blizzard Uninstaller.exe" --lang=enUS --uid=brandnew --displayname="New Game"' },
+    { name: 'Rockstar Games Launcher', dir: 'C:\\RGL', icon: '', uninstall: '"C:\\RGL\\uninstall.exe" -uninstall=launcher' },
+    { name: 'Grand Theft Auto V', dir: 'C:\\GTAV', icon: '', uninstall: '"C:\\Program Files\\Rockstar Games\\Launcher\\Launcher.exe" -enableFullMode -uninstall=gta5' },
+    { name: 'Roblox Player', dir: 'C:\\Roblox', icon: '"C:\\Roblox\\RobloxPlayerBeta.exe",0', uninstall: '"C:\\Roblox\\RobloxPlayerInstaller.exe" -uninstall' },
+    { name: 'Some Editor', dir: 'C:\\Editor', icon: '', uninstall: 'C:\\Editor\\unins000.exe' },
+  ];
+  const by = Object.fromEntries(fromUninstall(entries, () => true).map((g) => [g.key, g]));
+  assert.deepEqual(Object.keys(by), ['riot:league_of_legends.live', 'bnet:prometheus', 'bnet:brandnew', 'rockstar:gta5', 'file:roblox']);
+  assert.deepEqual(by['riot:league_of_legends.live'].args, ['--launch-product=league_of_legends', '--launch-patchline=live']);
+  assert.deepEqual(by['bnet:prometheus'].args, ['--exec=launch Pro']);
+  assert.deepEqual(by['bnet:brandnew'].args, ['--game=brandnew']); // unknown to us: its page opens in Battle.net
+  assert.deepEqual(by['rockstar:gta5'].args, ['-launchTitleInFolder', 'C:\\GTAV']);
+  assert.equal(by['file:roblox'].launch, 'C:\\Roblox\\RobloxPlayerBeta.exe');
+  assert.deepEqual(fromUninstall(entries, () => false), []); // leftovers of a removed launcher
+});
+
+test('a Steam game that another launcher also lists appears once', () => {
+  const g = (source, installDir) => ({ key: source + installDir, source, installDir });
+  const list = [g('steam', 'D:\\Steam\\common\\Anno 1800'), g('ubisoft', 'D:/Steam/common/Anno 1800/'), g('ubisoft', 'D:\\Ubi\\Rayman'), g('ea', 'D:\\Steam\\common\\Anno 18')];
+  assert.deepEqual(dropCopies(list).map((x) => x.source), ['steam', 'ubisoft', 'ea']);
+});
+
+test('a GOG classic starts through its emulator with the right arguments', (t) => {
+  const dir = tmp(t);
+  fs.writeFileSync(path.join(dir, 'goggame-7.info'), JSON.stringify({ playTasks: [{ path: 'manual.pdf' }, { isPrimary: true, path: 'DOSBOX\\dosbox.exe', arguments: '-conf "..\\d.conf"', workingDir: 'DOSBOX' }] }));
+  const [g] = fromLaunchers({ gog: { id: '7', name: 'Old Game', dir, exe: path.join(dir, 'DOSBOX', 'dosbox.exe') } }, () => true);
+  assert.deepEqual([g.launch, g.args, g.cwd], [path.join(dir, 'DOSBOX', 'dosbox.exe'), '-conf "..\\d.conf"', path.join(dir, 'DOSBOX')]);
+});
+
+test("Steam's own files on this PC give artwork and achievements; a game still downloading in Epic is skipped", (t) => {
+  const steam = tmp(t);
+  const art = path.join(steam, 'appcache', 'librarycache', '10');
+  fs.mkdirSync(path.join(art, 'abc'), { recursive: true });
+  fs.writeFileSync(path.join(art, 'logo.png'), '');
+  fs.writeFileSync(path.join(art, 'abc', 'library_capsule.jpg'), '');
+  assert.deepEqual(steamArt(steam, 10), { logo: path.join(art, 'logo.png'), cover: path.join(art, 'abc', 'library_capsule.jpg') });
+  assert.deepEqual(steamArt(steam, 11), {});
+  const user = path.join(steam, 'userdata', '1', 'config');
+  fs.mkdirSync(path.join(user, 'librarycache'), { recursive: true });
+  fs.writeFileSync(path.join(user, 'localconfig.vdf'), '');
+  const ach = { nAchieved: 1, nTotal: 3, vecHighlight: [{ strName: 'First', bAchieved: true, rtUnlocked: 5, strImage: `https://x/${'a'.repeat(40)}.jpg` }], vecUnachieved: [{ strName: 'Rare', flAchieved: 2.04 }, { strName: 'Common', flAchieved: 60 }, { strName: 'Secret', bHidden: true, flAchieved: 90 }] };
+  fs.writeFileSync(path.join(user, 'librarycache', '10.json'), JSON.stringify([['achievements', { data: ach }]]));
+  const a = steamAchievements(steam, 10);
+  assert.deepEqual([a.done, a.total, a.unlocked[0].at, a.unlocked[0].icon.length, a.locked.map((x) => x.name)], [1, 3, 5000, 40, ['Common', 'Rare']]);
+  assert.equal(steamAchievements(steam, 11), null);
+  const epic = path.join(steam, 'epic');
+  fs.mkdirSync(epic);
+  for (const [n, more] of [['Done', {}], ['Loading', { bIsIncompleteInstall: true }], ['Tool', { AppCategories: ['software'] }]]) fs.writeFileSync(path.join(epic, n + '.item'), JSON.stringify({ AppName: n, AppCategories: ['games'], ...more }));
+  assert.deepEqual(scanEpic(epic).map((g) => g.name), ['Done']);
+});
+
+test('Steam games that are not on this PC: installed ones, tools and software are left out', (t) => {
+  const steam = tmp(t);
+  const apps = path.join(steam, 'steamapps');
+  fs.mkdirSync(apps);
+  const manifest = (id, name, flags) => fs.writeFileSync(path.join(apps, `appmanifest_${id}.acf`), `"AppState"\n{\n "appid" "${id}"\n "name" "${name}"\n "StateFlags" "${flags}"\n "installdir" "${name}"\n}`);
+  manifest(1, 'Installed', 4);
+  manifest(2, 'Waiting for an update', 6);
+  manifest(3, 'Downloading', 1026);
+  const here = steamManifests(steam);
+  assert.deepEqual(here.map((m) => [m.id, m.installed]), [['1', true], ['2', true], ['3', false]]);
+  assert.deepEqual(scanSteam(steam).map((g) => g.key), ['steam:1', 'steam:2']);
+
+  const owned = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'].map((appId) => ({ appId, playtime: +appId, lastPlayed: 0, family: +appId > 8 }));
+  owned[7].name = 'Name from the account';
+  const known = { 3: { name: 'Downloading', game: true, cover: 'c3' }, 4: { name: 'Played before', game: true, cover: 'c4' }, 5: { name: 'Wallpaper maker', game: false }, 6: {}, 7: { name: 'Proton 9.0', game: true }, 9: { name: 'From the family', game: true, share: true }, 10: { name: 'Only for its owner', game: true, share: false } };
+  assert.deepEqual(notInstalled(owned, here, known), [
+    { id: '3', name: 'Downloading', playtime: 3, lastPlayed: 0, family: false, cover: 'c3', unfinished: true },
+    { id: '4', name: 'Played before', playtime: 4, lastPlayed: 0, family: false, cover: 'c4', unfinished: false },
+    { id: '8', name: 'Name from the account', playtime: 8, lastPlayed: 0, family: false, cover: '', unfinished: false },
+    { id: '9', name: 'From the family', playtime: 9, lastPlayed: 0, family: true, cover: '', unfinished: false },
+  ]);
 });

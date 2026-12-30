@@ -1,6 +1,8 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const call = (ch) => (...a) => ipcRenderer.invoke(ch, ...a);
+const on = (ch) => (fn) => ipcRenderer.on(ch, (_e, x) => fn(x));
+const pathOf = (file) => webUtils.getPathForFile(file); // only real files the user dropped have a path; the page can't make one up
 
 contextBridge.exposeInMainWorld('gc', {
   getLibrary: call('library:get'),
@@ -9,10 +11,20 @@ contextBridge.exposeInMainWorld('gc', {
   update: call('game:update'),
   refetch: call('game:refetch'),
   setImage: call('game:setImage'),
+  dropImage: (key, kind, file) => ipcRenderer.invoke('game:dropImage', key, kind, pathOf(file)),
+  addGames: (files) => ipcRenderer.invoke('game:add', files?.map(pathOf).filter(Boolean)), // no files: a file dialog opens
+  removeAdded: call('game:removeAdded'),
+  achievements: call('game:achievements'),
   setLaunch: call('game:setLaunch'),
   uninstall: call('game:uninstall'),
   searchSteam: call('steam:search'),
   steamNews: call('steam:news'),
+  otherSteamGames: call('steam:others'),
+  steamGo: call('steam:go'),
+  hideSteam: call('steam:hide'),
+  yearStats: call('stats:year'),
+  gridKey: call('grid:key'),
+  gridImages: call('grid:images'),
   setSteamId: call('game:setSteamId'),
   openFolder: call('game:openFolder'),
   showInSteam: call('game:showInSteam'),
@@ -20,6 +32,10 @@ contextBridge.exposeInMainWorld('gc', {
   getConfig: call('config:get'),
   setConfig: call('config:set'),
   pickFolder: call('dialog:folder'),
+  openData: call('app:openData'),
+  exportData: call('data:export'),
+  importData: call('data:import'),
+  fullscreen: call('window:fullscreen'),
   listShots: call('shots:list'),
   revealShot: call('shots:reveal'),
   pickShotDir: call('shots:pickDir'),
@@ -34,14 +50,17 @@ contextBridge.exposeInMainWorld('gc', {
   saveEmu: call('emu:save'),
   removeEmu: call('emu:remove'),
   openEmu: call('emu:open'),
-  onUpdated: (fn) => ipcRenderer.on('game:updated', (_e, g) => fn(g)),
-  onChanged: (fn) => ipcRenderer.on('library:changed', (_e, list) => fn(list)),
-  onShot: (fn) => ipcRenderer.on('shots:new', () => fn()),
+  onUpdated: on('game:updated'),
+  onChanged: on('library:changed'),
+  onShot: on('shots:new'),
+  onSaveFailed: on('save:failed'),
+  onSearch: on('search:open'),
+  onFullscreen: on('window:fullscreen'),
   getRemote: call('remote:get'),
   setRemote: call('remote:set'),
   resetRemote: call('remote:reset'),
   getUpdate: call('update:get'),
   installUpdate: call('update:install'),
-  onUpdate: (fn) => ipcRenderer.on('update:available', (_e, u) => fn(u)),
-  onUpdateProgress: (fn) => ipcRenderer.on('update:progress', (_e, p) => fn(p)),
+  onUpdate: on('update:available'),
+  onUpdateProgress: on('update:progress'),
 });

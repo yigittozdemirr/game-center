@@ -7,15 +7,18 @@ To show game info and artwork, it sends the names of your installed games (and S
   - the Steam store (store.steampowered.com, api.steampowered.com, steamstatic.com),
   - Wikipedia / Wikidata (for games that aren't on Steam),
   - the libretro thumbnail archive (thumbnails.libretro.com, emulator covers only).
+When you open the "Not installed" tab, Ludora reads the list of your games, family sharing included, from Steam's files on your PC and asks Steam (api.steampowered.com) for their names and covers; only their Steam app IDs are sent.
 No other information about you or your PC is sent.
 
-You can turn this off at any time: Settings > General > "Download game info and artwork from the internet". When it's off, Ludora sends nothing on its own; games are shown with their local icons.
+You can turn this off at any time: Settings > General > "Download game info and pictures from the internet". When it's off, Ludora sends nothing on its own; games are shown with their local icons.
 
-Ludora also asks GitHub (api.github.com) whether a newer Ludora version exists, at start and every 6 hours. Only the request itself is sent; turn it off in Settings > General > "Check for new Ludora versions".
+Ludora also asks GitHub (api.github.com) whether a newer Ludora version exists, at start and every 6 hours. Only the request itself is sent; turn it off in Settings > General > "Check for new versions (GitHub)".
 
-The phone remote is off until you turn it on in Settings. When it's on, Ludora runs a small web server on your home network (port 47800) that only devices with the QR code's pairing code can use. Nothing goes through the internet.
+The phone remote is off until you turn it on in Settings. When it's on, Ludora runs a small web server on your home network (port 47800) that only devices with the QR code's pairing code can use. Your library never goes through the internet; the phone only loads achievement pictures from Steam (steamstatic.com).
 
-The Steam Web API (api.steampowered.com) is asked for your playtimes only if you add your own Steam Web API key. The key is stored encrypted on your PC and deleted when you disconnect.
+The Steam Web API (api.steampowered.com) is asked for your games and playtimes only if you add your own Steam Web API key. The key is stored encrypted on your PC and deleted when you disconnect.
+
+SteamGridDB (steamgriddb.com) is contacted only if you add your own key and look for a picture there. It gets the name or Steam app ID of that game. The key is stored encrypted on your PC; you can delete it at any time.
 
 Microsoft / Xbox Live is contacted only if you connect an Xbox account yourself. Its sign-in token is stored encrypted on your PC and deleted when you disconnect.
 

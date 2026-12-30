@@ -34,6 +34,8 @@ test("an Xbox package counts as a game only if it has MicrosoftGame.config", () 
     { id: 'Microsoft.Calc_1.0_x64__8we', PackageID: 'Microsoft.Calc_1.0_x64__8we', PackageRootFolder: app },
   ]);
   assert.equal(list.length, 1);
+  fs.writeFileSync(path.join(game, 'MicrosoftGame.config'), '<Game><ShellVisuals DefaultDisplayName="Ori &amp; the &#66;lind" /></Game>');
+  assert.equal(xboxFromPackages([{ id: 'x_1_x64__y', PackageRootFolder: game }])[0].name, 'Ori & the Blind');
   assert.deepEqual({ name: list[0].name, family: list[0].family, appId: list[0].appId, exe: list[0].exe }, { name: 'Persona 5 Royal', family: 'SEGA.P5R_abc123', appId: 'P5R', exe: 'P5R.exe' });
 });
 

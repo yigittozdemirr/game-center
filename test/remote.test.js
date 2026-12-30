@@ -6,15 +6,19 @@ const remote = require('../src/remote');
 const TOKEN = remote.newToken();
 const launched = [];
 const updates = [];
+let rev = 7;
 const api = {
   token: () => TOKEN,
+  rev: () => rev,
   library: () => ({ pc: 'PC', games: [{ key: 'steam:1', name: 'Game' }] }),
   launch: async (key) => { if (key !== 'steam:1') throw new Error('E_NOTFOUND'); launched.push(key); return { key }; },
   imagePath: (key, kind) => (key === 'steam:1' && kind === 'cover' ? path.join(__dirname, '..', 'build', 'icon.png') : null),
   update: (key, patch) => { updates.push([key, patch]); return { key, ...patch }; },
   news: async (key) => [{ title: 'News for ' + key }],
+  achievements: async (key) => ({ done: 20, total: 55, key }),
   shots: () => [],
-  shotPath: () => null,
+  shotPath: (id) => (id === 'a.png' ? path.join(__dirname, '..', 'build', 'icon.png') : null),
+  shotThumb: async () => Buffer.from([0xff, 0xd8, 1]),
 };
 
 async function withServer(fn) {
@@ -76,4 +80,25 @@ test('phone can change favorite/status and read news, only with the token', () =
   assert.strictEqual((await fetch(`${base}/api/news?key=steam:1`)).status, 401);
   const news = await (await fetch(`${base}/api/news?key=steam:1`, { headers: { 'X-Ludora-Token': TOKEN } })).json();
   assert.strictEqual(news[0].title, 'News for steam:1');
+}));
+
+test('an unchanged library is not sent again', () => withServer(async (base) => {
+  const get = (q = '') => fetch(`${base}/api/library${q}`, { headers: { 'X-Ludora-Token': TOKEN } });
+  const first = await (await get()).json();
+  assert.strictEqual(first.rev, '7');
+  const same = await get(`?rev=${first.rev}`);
+  assert.strictEqual(same.status, 204);
+  assert.strictEqual(await same.text(), '');
+  rev++;
+  assert.strictEqual((await (await get(`?rev=${first.rev}`)).json()).rev, '8');
+}));
+
+test('screenshots have a small version for lists, and achievements are served', () => withServer(async (base) => {
+  const small = await fetch(`${base}/api/shot?id=a.png&small=1&t=${TOKEN}`);
+  assert.strictEqual(small.headers.get('content-type'), 'image/jpeg');
+  assert.strictEqual((await small.arrayBuffer()).byteLength, 3);
+  assert.strictEqual((await fetch(`${base}/api/shot?id=a.png&t=${TOKEN}`)).headers.get('content-type'), 'image/png');
+  assert.strictEqual((await fetch(`${base}/api/shot?id=../x&small=1&t=${TOKEN}`)).status, 404);
+  const a = await (await fetch(`${base}/api/achievements?key=steam:1`, { headers: { 'X-Ludora-Token': TOKEN } })).json();
+  assert.strictEqual(a.done, 20);
 }));

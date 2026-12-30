@@ -1,12 +1,14 @@
-// Game finder: Steam, Epic, Xbox (Game Pass / Microsoft Store), EA, Ubisoft, GOG + optional extra folders.
-// Independent of Electron (readLink is passed in so this can be tested).
+// Game finder: Steam, Epic, Xbox (Game Pass / Microsoft Store), EA, Ubisoft, GOG, Riot, Battle.net, Rockstar
+// + games the user added. Independent of Electron (readLink is passed in so this can be tested).
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { execFile } = require('child_process');
 
+const SOURCES = ['steam', 'epic', 'xbox', 'ea', 'ubisoft', 'gog', 'riot', 'bnet', 'rockstar'];
+
 // Things in Steam's library files that are not games
-const NOT_A_GAME = /redistributable|steamworks|proton|steamvr|runtime|dedicated server|soundtrack|wallpaper engine/i;
+const NOT_A_GAME = /redistributable|steamworks|\bproton\b|steamvr|runtime|dedicated server|soundtrack|wallpaper engine/i;
 
 function parseVdf(text) {
   const tokens = text.match(/"(?:[^"\\]|\\.)*"|[{}]/g) || [];
@@ -25,7 +27,12 @@ function parseVdf(text) {
   return obj();
 }
 
-const norm = (s) => String(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '');
+// For comparing names. Latin names keep a-z and 0-9; names in other scripts (原神, Ведьмак) keep their own letters,
+// otherwise they would all become "" and count as the same game.
+const norm = (s) => {
+  const t = String(s).toLowerCase().replace(/[™®©]/g, '').normalize('NFKD');
+  return t.replace(/(?=\p{L})\P{Script=Latin}/u.test(t) ? /[^\p{L}\p{N}]/gu : /[^a-z0-9]/g, '');
+};
 // VDF key casing differs between installs ("Valve" / "valve")
 const pick = (o, ...keys) => keys.reduce((a, k) => a && a[Object.keys(a).find((x) => x.toLowerCase() === k.toLowerCase())], o);
 
@@ -39,8 +46,6 @@ function run(cmd, args) {
   });
 }
 
-// ---------- Steam ----------
-// Steam install folder (from the registry, Unicode: paths with non-ASCII characters are read correctly)
 // EA app: its link (link2ea://) only launches games and shows an error without one, so the app is opened by its exe
 async function eaAppPath() {
   const key = 'HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop';
@@ -48,24 +53,32 @@ async function eaAppPath() {
   return [v.LauncherAppPath, v.ClientPath].find((p) => p && /\.exe$/i.test(p) && fs.existsSync(p)) || null;
 }
 
+// ---------- Steam ----------
+// Steam install folder (from the registry, Unicode: paths with non-ASCII characters are read correctly)
 async function findSteamPath() {
   const key = 'HKEY_CURRENT_USER\\Software\\Valve\\Steam';
   const p = (await regExport(key))[key]?.SteamPath;
   return p ? path.normalize(p) : 'C:\\Program Files (x86)\\Steam';
 }
 
-// Playtime lives in Steam's local file: userdata/<account>/config/localconfig.vdf (most recent account)
-function steamStats(steamPath) {
+// userdata/<account>/config of the account used most recently on this PC
+function steamUserDir(steamPath) {
   const ud = path.join(steamPath, 'userdata');
   let best = null;
   try {
     for (const d of fs.readdirSync(ud)) {
-      const f = path.join(ud, d, 'config', 'localconfig.vdf');
-      try { const t = fs.statSync(f).mtimeMs; if (!best || t > best.t) best = { f, t }; } catch { /* not in this account */ }
+      const dir = path.join(ud, d, 'config');
+      try { const t = fs.statSync(path.join(dir, 'localconfig.vdf')).mtimeMs; if (!best || t > best.t) best = { dir, t }; } catch { /* not an account */ }
     }
-  } catch { return {}; }
-  if (!best) return {};
-  const apps = pick(parseVdf(readSafe(best.f) || ''), 'UserLocalConfigStore', 'Software', 'Valve', 'Steam', 'apps') || {};
+  } catch { /* no Steam */ }
+  return best?.dir || null;
+}
+
+// Playtime lives in Steam's local file localconfig.vdf
+function steamStats(steamPath) {
+  const dir = steamUserDir(steamPath);
+  if (!dir) return {};
+  const apps = pick(parseVdf(readSafe(path.join(dir, 'localconfig.vdf')) || ''), 'UserLocalConfigStore', 'Software', 'Valve', 'Steam', 'apps') || {};
   const stats = {};
   for (const [id, a] of Object.entries(apps)) {
     if (typeof a !== 'object') continue;
@@ -86,42 +99,84 @@ function steamAccount(steamPath) {
   return u ? { name: pick(u, 'PersonaName'), id: /^\d{17}$/.test(id) ? id : null } : null; // id: SteamID64, for the optional Web API
 }
 
-function scanSteam(steamPath) {
+// What is in Steam's library folders on this PC, also games that are still downloading
+function steamManifests(steamPath) {
   const vdf = readSafe(path.join(steamPath, 'steamapps', 'libraryfolders.vdf'));
-  const libs = vdf ? Object.values(parseVdf(vdf).libraryfolders || {}).map((l) => l.path).filter(Boolean) : [steamPath];
-  const stats = steamStats(steamPath);
-  const games = [];
-  for (const lib of libs) {
-    const appsDir = path.join(lib, 'steamapps');
+  const listed = Object.values((vdf && pick(parseVdf(vdf), 'libraryfolders')) || {}).map((l) => l.path).filter(Boolean);
+  const out = [];
+  for (const lib of listed.length ? listed : [steamPath]) {
+    const dir = path.join(lib, 'steamapps');
     let files = [];
-    try { files = fs.readdirSync(appsDir).filter((f) => /^appmanifest_\d+\.acf$/.test(f)); } catch { continue; }
+    try { files = fs.readdirSync(dir).filter((f) => /^appmanifest_\d+\.acf$/.test(f)); } catch { continue; }
     for (const f of files) {
-      const st = parseVdf(readSafe(path.join(appsDir, f)) || '').AppState;
-      if (!st || !st.appid || NOT_A_GAME.test(st.name || '')) continue;
-      if (!(+st.StateFlags & 4)) continue; // 4 = installed; skip while still downloading
-      games.push({
-        key: `steam:${st.appid}`,
-        name: st.name,
-        source: 'steam',
-        steamAppId: String(st.appid),
-        launch: `steam://rungameid/${st.appid}`,
-        installDir: path.join(appsDir, 'common', st.installdir || ''),
-        ...stats[st.appid],
-      });
+      const st = parseVdf(readSafe(path.join(dir, f)) || '').AppState;
+      if (st?.appid) out.push({ id: String(st.appid), name: st.name || '', dir: path.join(dir, 'common', st.installdir || ''), installed: !!(+st.StateFlags & 4) });
     }
   }
-  return games;
+  return out;
+}
+
+function scanSteam(steamPath) {
+  const stats = steamStats(steamPath);
+  return steamManifests(steamPath).filter((m) => m.installed && !NOT_A_GAME.test(m.name)).map((m) => ({
+    key: `steam:${m.id}`, name: m.name, source: 'steam', steamAppId: m.id, launch: `steam://rungameid/${m.id}`, installDir: m.dir, ...stats[m.id],
+  }));
+}
+
+// Steam games that are not on this PC. owned: [{ appId, name?, playtime, lastPlayed, family }], apps: what Steam says about them (metadata.js)
+// family: not the account's own, only shared by its Steam family; games whose maker doesn't allow that are left out
+function notInstalled(owned, manifests, apps) {
+  const here = new Map(manifests.map((m) => [m.id, m.installed]));
+  return owned.filter((x) => !here.get(x.appId) && !(x.family && apps[x.appId]?.share === false)).map((x) => ({
+    id: x.appId, name: apps[x.appId]?.name || x.name || '', playtime: x.playtime, lastPlayed: x.lastPlayed, family: !!x.family, cover: apps[x.appId]?.cover || '', unfinished: here.has(x.appId), // Steam is downloading it, or stopped halfway
+  })).filter((x) => x.name && apps[x.id]?.game !== false && !NOT_A_GAME.test(x.name));
+}
+
+// Achievements from the file behind Steam's own library page (no key or sign-in needed). Steam keeps the counts and
+// about a dozen unlocked / locked ones there, and refreshes it when the game's page is opened in Steam.
+function steamAchievements(steamPath, appId) {
+  const dir = steamUserDir(steamPath);
+  let a;
+  try {
+    const j = JSON.parse(readSafe(path.join(dir, 'librarycache', `${appId}.json`)));
+    a = (Array.isArray(j) ? Object.fromEntries(j) : j).achievements.data;
+  } catch { return null; }
+  if (!a?.nTotal) return null;
+  const item = (x) => ({
+    name: x.strName || x.strID, text: x.strDescription || '', done: !!x.bAchieved, at: (x.rtUnlocked || 0) * 1000,
+    rarity: Math.round((x.flAchieved || 0) * 10) / 10, icon: (String(x.strImage || '').match(/([0-9a-f]{40})\.jpg$/) || [])[1] || '',
+  });
+  return {
+    done: a.nAchieved || 0, total: a.nTotal,
+    unlocked: (a.vecHighlight || []).filter((x) => x.bAchieved).map(item).sort((x, y) => y.at - x.at),
+    locked: (a.vecUnachieved || []).filter((x) => !x.bHidden).map(item).sort((x, y) => y.rarity - x.rarity),
+  };
+}
+
+// Steam also keeps the artwork of the whole library on this PC (for newer games in a hashed subfolder)
+function steamArt(steamPath, appId) {
+  const kinds = { 'library_hero.jpg': 'hero', 'library_600x900.jpg': 'cover', 'library_capsule.jpg': 'cover', 'logo.png': 'logo' };
+  const out = {};
+  const look = (dir, deep) => {
+    let list = [];
+    try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of list) {
+      if (e.isDirectory()) { if (deep) look(path.join(dir, e.name), false); } else if (kinds[e.name]) out[kinds[e.name]] ||= path.join(dir, e.name);
+    }
+  };
+  look(path.join(steamPath, 'appcache', 'librarycache', String(appId)), true);
+  return out;
 }
 
 // ---------- Epic ----------
-function scanEpic(manifestDir = 'C:\\ProgramData\\Epic\\EpicGamesLauncher\\Data\\Manifests') {
+function scanEpic(manifestDir = path.join(process.env.ProgramData || 'C:\\ProgramData', 'Epic', 'EpicGamesLauncher', 'Data', 'Manifests')) {
   let files = [];
   try { files = fs.readdirSync(manifestDir).filter((f) => f.endsWith('.item')); } catch { return []; }
   const games = [];
   for (const f of files) {
     let m;
     try { m = JSON.parse(readSafe(path.join(manifestDir, f))); } catch { continue; }
-    if (!m || !m.AppName || !(m.AppCategories || []).includes('games')) continue;
+    if (!m || !m.AppName || m.bIsIncompleteInstall || !(m.AppCategories || []).includes('games')) continue; // incomplete: still downloading
     games.push({
       key: `epic:${m.AppName}`,
       name: m.DisplayName || m.AppName,
@@ -167,7 +222,7 @@ async function regExport(key) {
   } catch {
     return {}; // key doesn't exist (e.g. GOG not installed)
   } finally {
-    fs.rmSync(file, { force: true });
+    fs.rm(file, { force: true }, () => {}); // antivirus may still hold the file: that must not stop the scan
   }
 }
 
@@ -189,6 +244,9 @@ async function readUninstallEntries() {
 
 // Xbox / Microsoft Store: package registry + MicrosoftGame.config in the package folder (only games have it)
 const XBOX_KEY = 'HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages';
+const iconFile = (s) => String(s || '').replace(/"/g, '').replace(/,-?\d+$/, '').trim() || undefined; // "C:\x.exe",0 -> C:\x.exe
+const xmlText = (s) => String(s).replace(/&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quot|apos));/gi, (_, d, h, n) => (n ? { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[n.toLowerCase()] : String.fromCodePoint(d ? +d : parseInt(h, 16))));
+
 function xboxFromPackages(packages) {
   const games = [];
   for (const p of packages) {
@@ -197,7 +255,7 @@ function xboxFromPackages(packages) {
     if (!cfg) continue;
     const manifest = readSafe(path.join(root, 'AppxManifest.xml')) || '';
     const parts = String(p.PackageID || p.id).split('_'); // Name_Version_Arch_ResourceId_PublisherId
-    const attr = (xml, re) => (xml.match(re) || [])[1];
+    const attr = (xml, re) => { const m = xml.match(re); return m ? xmlText(m[1]) : undefined; };
     games.push({
       name: attr(cfg, /DefaultDisplayName="([^"]+)"/) || p.DisplayName,
       pkg: parts[0],
@@ -221,7 +279,8 @@ async function readLaunchers() {
     xbox: xboxFromPackages(packages),
     ea: uninstall.filter((e) => /EAInstaller/i.test(e.uninstall)).map((e) => ({ name: e.name, dir: e.dir, icon: e.icon })),
     ubi: ubi.map((x) => ({ id: x.id, dir: x.InstallDir })),
-    gog: gog.map((x) => ({ id: x.id, name: x.gameName, dir: x.path, exe: x.exe })),
+    gog: gog.map((x) => ({ id: x.id, name: pick(x, 'gameName'), dir: pick(x, 'path'), exe: pick(x, 'exe') })),
+    uninstall,
   };
 }
 
@@ -253,6 +312,52 @@ function findUninstallerExe(dir) {
 
 const exists = (p) => { try { return !!p && fs.existsSync(p); } catch { return false; } };
 
+// Codes Battle.net's own "launch" command takes, by the ID in the game's uninstall entry
+const BNET = {
+  wow: 'WoW', wow_classic: 'WoWC', diablo3: 'D3', fenris: 'Fen', osi: 'OSI', anbs: 'ANBS', s1: 'S1', s2: 'S2', w3: 'W3', hs_beta: 'WTCG', heroes: 'Hero', prometheus: 'Pro', rtro: 'RTRO',
+  gryphon: 'GRY', viper: 'VIPR', odin: 'ODIN', lazarus: 'LAZR', zeus: 'ZEUS', fore: 'FORE', auks: 'AUKS', pinta: 'PNTA', wlby: 'WLBY', aris: 'ARIS', scorpio: 'SCOR', arkansas: 'ARK', libra: 'LBRA', aqua: 'AQUA',
+};
+
+// Riot, Battle.net and Rockstar offer no list of installed games, but each game's uninstall entry names it.
+// Games are started the way the launchers' own shortcuts do it: launcher exe + arguments.
+function fromUninstall(entries, has = exists) {
+  const launcher = (name, file) => { const e = entries.find((x) => x.name.trim() === name && x.dir); const p = e && path.join(e.dir, file); return p && has(p) ? p : null; };
+  const bnet = launcher('Battle.net', 'Battle.net.exe');
+  const rockstar = launcher('Rockstar Games Launcher', 'Launcher.exe');
+  const games = [];
+  for (const e of entries) {
+    const name = e.name.replace(/[™®©]/g, '').trim();
+    const installDir = e.dir ? path.normalize(e.dir) : undefined;
+    const riot = e.uninstall.match(/^"?([^"]+RiotClientServices\.exe)"?\s+--uninstall-product=(\S+)\s+--uninstall-patchline=(\S+)/i);
+    if (riot && has(riot[1])) {
+      games.push({ key: `riot:${riot[2]}.${riot[3]}`, name, source: 'riot', launch: path.normalize(riot[1]), args: [`--launch-product=${riot[2]}`, `--launch-patchline=${riot[3]}`], installDir, iconPath: iconFile(e.icon) });
+      continue;
+    }
+    const uid = e.uninstall.match(/Battle\.net.*--uid=(\S+)/i)?.[1].toLowerCase();
+    if (uid && bnet && installDir) {
+      const code = BNET[uid] || BNET[Object.keys(BNET).sort((a, b) => b.length - a.length).find((k) => uid.startsWith(`${k}_`))];
+      games.push({ key: `bnet:${uid}`, name, source: 'bnet', launch: bnet, args: [code ? `--exec=launch ${code}` : `--game=${uid}`], installDir, iconPath: iconFile(e.icon) }); // unknown game: open its page in Battle.net
+      continue;
+    }
+    const title = e.uninstall.match(/Rockstar Games\\Launcher\\.*-uninstall=(\S+)/i)?.[1];
+    if (title && title !== 'launcher' && rockstar && installDir) {
+      games.push({ key: `rockstar:${title}`, name, source: 'rockstar', launch: rockstar, args: ['-launchTitleInFolder', installDir], installDir, iconPath: iconFile(e.icon) });
+      continue;
+    }
+    const roblox = /RobloxPlayerInstaller\.exe/i.test(e.uninstall) && installDir && path.join(installDir, 'RobloxPlayerBeta.exe');
+    if (roblox && has(roblox)) games.push({ key: 'file:roblox', name: 'Roblox', source: 'shortcut', launch: roblox, installDir, iconPath: iconFile(e.icon) });
+  }
+  return games;
+}
+
+// How GOG itself starts a game: DOSBox and ScummVM classics need arguments, their exe alone opens an empty emulator
+function gogTask(id, dir) {
+  try {
+    const t = JSON.parse(readSafe(path.join(dir, `goggame-${id}.info`))).playTasks.find((x) => x.isPrimary && x.path && x.type !== 'URLTask');
+    return { launch: path.join(dir, t.path), args: t.arguments || undefined, cwd: path.join(dir, t.workingDir || '') };
+  } catch { return null; }
+}
+
 function fromLaunchers(raw, has = exists) {
   const list = (x) => [].concat(x || []);
   const games = [];
@@ -276,43 +381,66 @@ function fromLaunchers(raw, has = exists) {
   }
   for (const x of list(raw.gog)) {
     if (!x.name || !has(x.exe)) continue;
-    games.push({ key: `gog:${x.id}`, name: x.name, source: 'gog', launch: x.exe, installDir: x.dir, iconPath: x.exe });
+    const task = gogTask(x.id, x.dir || '');
+    games.push({ key: `gog:${x.id}`, name: x.name, source: 'gog', launch: x.exe, ...(task?.args && has(task.launch) ? task : {}), installDir: x.dir, iconPath: x.exe });
   }
-  return games;
+  return [...games, ...fromUninstall(list(raw.uninstall), has)];
 }
 
-// ---------- optional extra folders (games without a launcher) ----------
+// EA, Ubisoft and Rockstar also list games that were bought on Steam or Epic: only the store's own entry stays
+function dropCopies(games) {
+  const stores = games.filter((g) => ['steam', 'epic', 'xbox', 'gog'].includes(g.source) && g.installDir).map((g) => cleanDir(g.installDir));
+  return games.filter((g) => {
+    if (!['ea', 'ubisoft', 'rockstar'].includes(g.source) || !g.installDir) return true;
+    const dir = cleanDir(g.installDir);
+    return !stores.some((d) => dir === d || dir.startsWith(d + '\\'));
+  });
+}
+
+// ---------- games the user added: extra folders and single files (games without a launcher) ----------
+const ADDABLE = ['.lnk', '.url', '.exe', '.bat', '.cmd'];
+
+const baseName = (file) => path.basename(file, path.extname(file));
+
+// "Hollow Knight\\hollow_knight.exe" and "Foo\\game.exe" are better named after the folder, "Foo-Win64-Shipping.exe" is just Foo
+function niceName(file) {
+  const base = baseName(file);
+  if (!['.exe', '.bat', '.cmd'].includes(path.extname(file).toLowerCase())) return base;
+  const name = base.replace(/[-_ ]?(win(32|64)([-_ ]?shipping)?|x64|x86)$/i, '') || base;
+  const dirs = path.dirname(file).split(/[\\/]/).filter((d) => d && !/^(bin(aries)?|win(32|64)?|x64|x86|system|release|build)$/i.test(d) && !/:$/.test(d));
+  const generic = /^(game|start|play|main|run|app|client|launch(er)?|nw|boot)$/i.test(name);
+  return dirs.findLast((d) => norm(d) === norm(name)) || (generic && dirs.pop()) || name;
+}
+
 // readLink(file) -> { target, icon } ; shell.readShortcutLink in Electron
+function readItem(file, readLink) {
+  const ext = path.extname(file).toLowerCase();
+  const item = { name: niceName(file), launch: file, file };
+  if (ext === '.url') {
+    const txt = readSafe(file) || '';
+    const url = (txt.match(/^URL=(.+)$/m) || [])[1]?.trim() || '';
+    item.iconPath = (txt.match(/^IconFile=(.+)$/m) || [])[1]?.trim();
+    const steam = url.match(/^steam:\/\/rungameid\/(\d+)/i);
+    const epic = url.match(/^com\.epicgames\.launcher:\/\/apps\/[^?]*%3A([^?%]+)\?/i);
+    if (steam) item.steamAppId = steam[1];
+    if (epic) item.epicApp = decodeURIComponent(epic[1]);
+  } else if (ext === '.lnk') {
+    try {
+      const l = readLink(file);
+      item.target = l.target || undefined;
+      item.iconPath = (l.icon && fs.existsSync(l.icon) ? l.icon : undefined) || item.target;
+    } catch { /* store shortcuts have no target; they are opened through the shortcut itself */ }
+  } else {
+    item.target = file;
+    item.iconPath = file;
+  }
+  return item;
+}
+
 function scanFolder(dir, readLink) {
   let files = [];
   try { files = fs.readdirSync(dir); } catch { return []; }
-  const items = [];
-  for (const f of files) {
-    const ext = path.extname(f).toLowerCase();
-    if (!['.lnk', '.url', '.exe'].includes(ext)) continue;
-    const file = path.join(dir, f);
-    const item = { name: path.basename(f, path.extname(f)), launch: file, file };
-    if (ext === '.url') {
-      const txt = readSafe(file) || '';
-      const url = (txt.match(/^URL=(.+)$/m) || [])[1]?.trim() || '';
-      item.iconPath = (txt.match(/^IconFile=(.+)$/m) || [])[1]?.trim();
-      const steam = url.match(/^steam:\/\/rungameid\/(\d+)/i);
-      const epic = url.match(/^com\.epicgames\.launcher:\/\/apps\/[^?]*%3A([^?%]+)\?/i);
-      if (steam) item.steamAppId = steam[1];
-      if (epic) item.epicApp = decodeURIComponent(epic[1]);
-    } else if (ext === '.lnk') {
-      try {
-        const l = readLink(file);
-        item.target = l.target || undefined;
-        item.iconPath = (l.icon && fs.existsSync(l.icon) ? l.icon : undefined) || item.target;
-      } catch { /* store shortcuts have no target; they are opened through the shortcut itself */ }
-    } else {
-      item.target = file;
-      item.iconPath = file;
-    }
-    items.push(item);
-  }
-  return items;
+  return files.filter((f) => ['.lnk', '.url', '.exe'].includes(path.extname(f).toLowerCase())).map((f) => readItem(path.join(dir, f), readLink));
 }
 
 const inside = (child, parent) => {
@@ -330,24 +458,39 @@ function merge(folderItems, platformGames) {
     // Xbox/Store shortcuts have no target; if a game with the same name exists, it's that one
     if (!key) key = platformGames.find((g) => norm(g.name) === norm(it.name))?.key;
     if (key && byKey.has(key)) continue; // the launcher's own data is more accurate
-    key ||= `file:${norm(it.name)}`;
+    key ||= `file:${norm(it.added || !it.file ? it.name : baseName(it.file))}`; // folder games keep the key older versions gave them: their playtime is stored under it
+    if (byKey.has(key) && !it.added) continue;
     byKey.set(key, {
-      key, name: it.name, source: 'shortcut', steamAppId: it.steamAppId, launch: it.launch,
-      iconPath: it.iconPath, installDir: it.target ? path.dirname(it.target) : undefined, shortcut: it.file,
+      key, name: it.name, source: 'shortcut', steamAppId: it.steamAppId, launch: it.launch, exe: it.target,
+      iconPath: it.iconPath, installDir: it.target ? path.dirname(it.target) : undefined, shortcut: it.file, added: it.added,
     });
   }
   return [...byKey.values()];
 }
 
-async function scanAll({ folders = [], off = [] }, readLink) {
+// Everything the launchers know. The slow part (about 0.3 s), so the app runs it in a worker thread (scan-worker.js).
+async function scanPlatforms() {
   const [steamPath, launchers] = await Promise.all([findSteamPath(), readLaunchers()]);
-  const platform = [...scanSteam(steamPath), ...scanEpic(), ...fromLaunchers(launchers)];
-  const folderItems = folders.flatMap((d) => scanFolder(d, readLink));
-  return hideOff(merge(folderItems, platform), off);
+  return dropCopies([...scanSteam(steamPath), ...scanEpic(), ...fromLaunchers(launchers)]);
+}
+
+// folders: extra folders; files: single games the user added; off: platforms that are switched off
+function combine({ folders = [], files = [], off = [] }, platform, readLink) {
+  const items = [
+    ...folders.flatMap((d) => scanFolder(d, readLink)),
+    ...files.filter((f) => fs.existsSync(f)).map((f) => ({ ...readItem(f, readLink), added: f })),
+  ];
+  return hideOff(merge(items, platform), off);
 }
 
 // Disabled platforms are filtered AFTER merging: otherwise a Steam/Epic shortcut in an extra folder
 // (e.g. Fortnite.url) would bring the same game back as a "shortcut".
-const hideOff = (games, off) => games.filter((g) => !off.includes(g.key.split(':')[0]));
+const hideOff = (games, off) => games.filter((g) => g.added || !off.includes(g.key.split(':')[0]));
 
-module.exports = { eaAppPath, parseReg, xboxFromPackages, parseVdf, norm, findSteamPath, steamAccount, scanSteam, steamStats, scanEpic, fromLaunchers, scanFolder, merge, hideOff, scanAll, readUninstallEntries, matchUninstall, findUninstallerExe };
+module.exports = {
+  SOURCES, ADDABLE, norm, parseVdf, parseReg,
+  findSteamPath, steamUserDir, steamAccount, steamStats, steamAchievements, steamArt, steamManifests, scanSteam, notInstalled,
+  eaAppPath, scanEpic, xboxFromPackages, fromLaunchers, fromUninstall, dropCopies,
+  niceName, scanFolder, merge, hideOff, scanPlatforms, combine,
+  readUninstallEntries, matchUninstall, findUninstallerExe,
+};

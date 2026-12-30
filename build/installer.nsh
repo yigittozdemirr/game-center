@@ -17,6 +17,17 @@
     WinShell::SetLnkAUMI "$SMPROGRAMS\Ludora.lnk" "com.gamecenter.app"
   ${EndIf}
   WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "DisplayIcon" "$INSTDIR\resources\icon.ico"
+  ; the installer leaves a copy of itself for an update method Ludora doesn't use: about 100 MB of disk space for nothing
+  ${If} $installMode == "all"
+    SetShellVarContext current
+  ${EndIf}
+  Delete "$LOCALAPPDATA\ludora-updater\installer.exe"
+  RMDir "$LOCALAPPDATA\ludora-updater"
+  Delete "$LOCALAPPDATA\gamecenter-updater\installer.exe"
+  RMDir "$LOCALAPPDATA\gamecenter-updater"
+  ${If} $installMode == "all"
+    SetShellVarContext all
+  ${EndIf}
 !macroend
 
 !macro customUnInstall

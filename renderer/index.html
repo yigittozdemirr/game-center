@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data: https://*.steamstatic.com; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data: thumb: https://*.steamstatic.com https://*.steamgriddb.com; style-src 'self' 'unsafe-inline'; script-src 'self'">
   <title>Ludora</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -22,7 +22,10 @@
         <svg viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg><span data-i18n="nav.fav">Favoriler</span>
       </button>
       <button data-nav="recent">
-        <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 1-9 9h2a7 7 0 1 0 2-4.9V10H2V5h2v1.4A9 9 0 0 1 12 3Zm-1 4h2v4.6l3.4 2-1 1.7L11 12.7z"/></svg><span data-i18n="nav.recent">Son Oynanan</span>
+        <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 1-9 9h2a7 7 0 1 0 2-4.9V10H2V5h2v1.4A9 9 0 0 1 12 3Zm-1 4h2v4.6l3.4 2-1 1.7L11 12.7z"/></svg><span data-i18n="nav.recent">Son oynananlar</span>
+      </button>
+      <button data-nav="owned" hidden>
+        <svg viewBox="0 0 24 24"><path d="M11 3h2v8.6l2.8-2.8 1.4 1.4L12 15.4l-5.2-5.2 1.4-1.4 2.8 2.8V3ZM4 14h2v4h12v-4h2v6H4v-6Z"/></svg><span data-i18n="nav.owned">Kurulu değil</span>
       </button>
       <button data-nav="hidden">
         <svg viewBox="0 0 24 24"><path d="M3.3 2 22 20.7 20.7 22l-3.4-3.4A11 11 0 0 1 1 12a11.5 11.5 0 0 1 4.3-5.4L2 3.3zM12 5c5 0 9 3.6 11 7a12 12 0 0 1-3.2 4l-3.1-3.1A5 5 0 0 0 11.1 7L9 5.2A11 11 0 0 1 12 5Z"/></svg><span data-i18n="nav.hidden">Gizlenenler</span>
@@ -35,7 +38,7 @@
         <svg viewBox="0 0 24 24"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 2v8h14V5H5Zm3 10a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm7 .5v2h3v-2h-3Z"/></svg><span data-i18n="nav.emu">Emülatörler</span>
       </button>
       <button data-nav="shots">
-        <svg viewBox="0 0 24 24"><path d="M9 3h6l1.8 2H20a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h3.2L9 3Zm3 5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Zm0 2a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z"/></svg><span data-i18n="nav.shots">Ekran Görüntüleri</span>
+        <svg viewBox="0 0 24 24"><path d="M9 3h6l1.8 2H20a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h3.2L9 3Zm3 5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Zm0 2a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z"/></svg><span data-i18n="nav.shots">Ekran görüntüleri</span>
       </button>
       <button data-nav="stats">
         <svg viewBox="0 0 24 24"><path d="M4 20V10h3v10H4Zm6.5 0V4h3v16h-3ZM17 20v-7h3v7h-3Z"/></svg><span data-i18n="nav.stats">İstatistikler</span>
@@ -58,6 +61,9 @@
       <button id="rescan" class="icon-btn" data-i18n-title="rescan">
         <svg viewBox="0 0 24 24"><path d="M12 4a8 8 0 0 1 7.4 5H17v2h6V5h-2v2.5A10 10 0 0 0 2 12h2a8 8 0 0 1 8-8Zm8 8a8 8 0 0 1-15.4 3H7v-2H1v6h2v-2.5A10 10 0 0 0 22 12h-2Z"/></svg>
       </button>
+      <button id="fullscreen" class="icon-btn" data-i18n-title="fullscreen">
+        <svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4V4Zm10 0h6v6h-2V6h-4V4ZM4 14h2v4h4v2H4v-6Zm14 0h2v6h-6v-2h4v-4Z"/></svg>
+      </button>
       <button id="update-pill" class="update-pill" hidden></button>
       <div class="lang" role="group" aria-label="Dil / Language">
         <button data-lang="tr">TR</button><button data-lang="en">EN</button>
@@ -66,7 +72,11 @@
     <section id="view"></section>
   </main>
 
-  <div id="toast"></div>
+  <div id="toast" popover="manual" role="status"></div>
+  <div id="drop" hidden><span></span></div>
+  <script src="lang.js"></script>
+  <script src="common.js"></script>
   <script src="app.js"></script>
+  <script src="nav.js"></script>
 </body>
 </html>

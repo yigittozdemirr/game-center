@@ -4,6 +4,7 @@
 const { BrowserWindow, safeStorage } = require('electron');
 const crypto = require('crypto');
 const fs = require('fs');
+const store = require('./store');
 
 const AUTH = 'https://login.microsoftonline.com/consumers/oauth2/v2.0';
 const REDIRECT = 'https://login.microsoftonline.com/common/oauth2/nativeclient';
@@ -112,16 +113,14 @@ async function xboxStats(t) {
   }));
 }
 
-// The refresh token is written to disk with Windows user encryption (DPAPI)
-function loadAccounts(file) {
-  try {
-    const raw = fs.readFileSync(file);
-    return JSON.parse(safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(raw) : raw.toString());
-  } catch { return {}; }
+// The refresh token and the Steam key are written to disk with Windows user encryption (DPAPI).
+// Only works once the app is ready: read any earlier, the saved accounts looked empty and had to be connected again after every start.
+async function loadAccounts(file) {
+  if (!fs.existsSync(file)) return {};
+  try { return JSON.parse((await safeStorage.decryptStringAsync(fs.readFileSync(file))).result); } catch (e) { console.warn('Could not read the saved accounts:', e.message); return {}; }
 }
-function saveAccounts(file, data) {
-  const text = JSON.stringify(data);
-  fs.writeFileSync(file, safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(text) : text);
+async function saveAccounts(file, data) {
+  store.write(file, await safeStorage.encryptStringAsync(JSON.stringify(data)));
 }
 
 module.exports = { xboxLogin, xboxRefresh, xboxStats, loadAccounts, saveAccounts };

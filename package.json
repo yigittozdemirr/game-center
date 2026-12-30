@@ -1,8 +1,8 @@
 {
   "name": "ludora",
   "productName": "Ludora",
-  "version": "1.5.1",
-  "description": "Windows game launcher that gathers Steam, Epic, Xbox, EA, Ubisoft, GOG and emulator games into one library",
+  "version": "1.6.0",
+  "description": "Windows game launcher that gathers Steam, Epic, Xbox, EA, Ubisoft, GOG, Riot, Battle.net, Rockstar and emulator games into one library",
   "author": "yigittozdemirr",
   "main": "src/main.js",
   "scripts": {
@@ -12,8 +12,8 @@
   },
   "license": "MIT",
   "devDependencies": {
-    "electron": "^33.2.0",
-    "electron-builder": "^25.1.8"
+    "electron": "45.8.2",
+    "electron-builder": "26.18.1"
   },
   "build": {
     "appId": "com.gamecenter.app",
@@ -59,6 +59,10 @@
         "from": "build/icon.ico",
         "to": "icon.ico"
       }
+    ],
+    "electronLanguages": [
+      "en-US",
+      "tr"
     ],
     "asar": false
   },

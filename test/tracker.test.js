@@ -3,11 +3,11 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { matchRunning, safeDir, minutesSince, dayOf, parseTasklist, listExes } = require('../src/tracker');
+const { lastYear, matchRunning, safeDir, minutesSince, dayOf, parseTasklist, listExes } = require('../src/tracker');
 
 test("exe names are read from tasklist output", () => {
   const out = '"System Idle Process","0","Services","0","8 K"\r\n"FortniteClient-Win64-Shipping.exe","4120","Console","1","2.100.000 K"\r\n';
-  assert.deepEqual([...parseTasklist(out)], ['system idle process', 'fortniteclient-win64-shipping.exe']);
+  assert.deepEqual([...parseTasklist(out + out.replace('4120', '4121'))], [['system idle process', [0, 0]], ['fortniteclient-win64-shipping.exe', [4120, 4121]]]);
 });
 
 test("a game counts as running if a running exe is in the game's exe list", () => {
@@ -34,6 +34,12 @@ test("exe names in the game folder are listed, common helpers excluded", async (
   fs.writeFileSync(path.join(dir, 'readme.txt'), '');
   assert.deepEqual([...await listExes(dir)], ['mygame-win64-shipping.exe']);
   assert.equal((await listExes('C:\\Windows')).size, 0); // broad folders are not scanned
+  // a bundled Python or Java also runs for other programs: it only counts if the folder has nothing better
+  fs.writeFileSync(path.join(dir, 'python.exe'), '');
+  assert.deepEqual([...await listExes(dir)], ['mygame-win64-shipping.exe']);
+  const java = fs.mkdtempSync(path.join(os.tmpdir(), 'gce-'));
+  fs.writeFileSync(path.join(java, 'javaw.exe'), '');
+  assert.deepEqual([...await listExes(java)], ['javaw.exe']);
 });
 
 test("drive roots and system folders are not scanned", () => {
@@ -56,10 +62,30 @@ test('launcher helpers shipped inside game folders are not treated as the game',
   for (const n of ['fortniteclient-win64-shipping.exe', 'bf1.exe', 'stardew valley.exe']) assert.ok(!isHelper(n), n);
 });
 
-test('update check compares versions numerically', () => {
-  const { isNewer } = require('../src/metadata');
-  assert.ok(isNewer('1.2.0', '1.1.0'));
-  assert.ok(isNewer('1.10.0', '1.9.2'));
-  assert.ok(!isNewer('1.1.0', '1.1.0'));
-  assert.ok(!isNewer('1.0.9', '1.1.0'));
+test("a process is looked up without listing every program", () => {
+  const { alive } = require('../src/tracker');
+  assert.ok(alive(process.pid));
+  assert.ok(!alive(999996)); // Windows process IDs are multiples of 4
+});
+
+test("the chart gets the last days in minutes", () => {
+  const { lastDays } = require('../src/tracker');
+  const now = Date.now();
+  assert.deepEqual(lastDays({ [dayOf(now)]: 90 * 60000, [dayOf(now - 864e5)]: 1000, [dayOf(now - 20 * 864e5)]: 60 * 60000 }, 14), { [dayOf(now)]: 90 });
+  assert.deepEqual(lastDays(undefined), {});
+});
+
+test('the last 12 months: days of all games together, longest streak, most played game', () => {
+  const day = (ago) => dayOf(new Date().setHours(12, 0, 0, 0) - ago * 864e5);
+  const h = 3600000;
+  const y = lastYear([
+    { name: 'A', days: { [day(0)]: h, [day(1)]: h, [day(364)]: 2 * h, [day(365)]: 50 * h } }, // the last one is too long ago
+    { name: 'B', days: { [day(1)]: h, [day(2)]: 4 * h, [day(3)]: 1000 } }, // a second is not "played"
+    { name: undefined, days: { [day(10)]: 9 * h } }, // a removed game Ludora has no name for: its days count
+    { name: 'C' },
+  ]);
+  assert.deepEqual(y.days, { [day(0)]: 60, [day(1)]: 120, [day(2)]: 240, [day(364)]: 120, [day(10)]: 540 });
+  assert.equal(y.streak, 3);
+  assert.deepEqual(y.top, { name: 'B', minutes: 300 });
+  assert.deepEqual(lastYear([]), { days: {}, streak: 0, top: null });
 });

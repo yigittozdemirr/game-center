@@ -5,7 +5,7 @@
 
 <p align="center">
   <b>All your PC games in one place.</b><br>
-  A Windows game launcher that finds the games you already have on Steam, Epic Games, Xbox / Game Pass, EA app, Ubisoft Connect, GOG and your emulators, and shows them in one good-looking library.
+  A Windows game launcher that finds the games you already have on Steam, Epic Games, Xbox / Game Pass, EA app, Ubisoft Connect, GOG, Riot, Battle.net, Rockstar and your emulators, and shows them in one good-looking library.
 </p>
 
 <p align="center">
@@ -21,34 +21,40 @@
 ## Features
 
 **One library, every launcher**
-- Finds installed games automatically: Steam, Epic Games, Xbox / Game Pass, EA app, Ubisoft Connect, GOG.
-- Optional extra folders for games without a launcher, and an **Emulators** tab (PCSX2, DuckStation, Dolphin, PPSSPP, RPCS3, Cemu, Ryujinx, mGBA, melonDS, RetroArch and more) that lists your ROMs as games.
+- Finds installed games automatically: Steam, Epic Games, Xbox / Game Pass, EA app, Ubisoft Connect, GOG, Riot Games, Battle.net, Rockstar Games and Roblox.
+- Anything else: click **Add game** or drag a game, a shortcut or several of them onto the window. Whole folders of shortcuts work too.
+- An **Emulators** tab (PCSX2, DuckStation, Dolphin, PPSSPP, RPCS3, Cemu, Ryujinx, mGBA, melonDS, RetroArch and more) that lists your ROMs as games.
+- A **Not installed** tab for the Steam games you could play but don't have on this PC: your own and those shared by your Steam family, each with an **Install** button. They stay out of your library, and no key or sign-in is needed. Hide the ones you never want to see; typing a hidden game's full name in the search box brings it back.
 - Games launch through their own platform, exactly as before. Games you install or remove while Ludora is open appear or disappear on their own.
 
 **Rich game pages**
 - Banner, cover, logo, description, genres, developer, publisher and release date, pulled from the Steam store, from Wikipedia for games that aren't on Steam, and from the libretro archive for emulator games. No API keys needed.
 - The background glows in the colors of each game's artwork.
+- Your Steam **achievements**: how many you have, the latest ones and the next ones most players get. Read from Steam's own files, no sign-in.
 - Official Steam news and patch notes for the game.
-- Wrong match? Use **Search Steam** to pick the right game, or set your own banner, cover and logo.
+- Wrong match? Use **Search Steam** to pick the right game, or set your own banner, cover and logo: drop a picture on the game's page, or choose one made by other players on **SteamGridDB** (needs your own free key).
 
 **Playtime that actually means something**
 - Steam playtime is read from Steam itself; add your own Steam Web API key on the **Platforms** page to get it straight from your Steam account, always up to date. Xbox playtime comes from Xbox Live when you connect your account.
 - Everything else is measured while Ludora runs.
-- "● Playing" shows while a game is running, and the same game can't be launched twice by accident.
-- A **Statistics** page shows total hours, most played games, playtime per platform and the last 14 days.
+- A game that is running is marked as **Playing** and can't be launched twice by accident.
+- A **Statistics** page shows total hours, most played games, playtime per platform, the last 14 days and a calendar of the last 12 months with your longest streak, busiest day and game of the year.
 
 **Organize your way**
 - Filter by genre, company, status (Playing / Completed / Backlog / Dropped) and your own collections.
 - Favorites, recently played and hidden games.
-- 4, 6 or 8 games per row.
+- Right-click a game for everything you can do with it.
+- 4, 6 or 8 games per row. Search doesn't care about capitals or accents.
 - **What should I play?** picks a random game when you can't decide.
 
 **Your library on your phone**
 - Turn on **Settings → Phone remote** and scan the QR code with your phone camera. Your library opens in the phone's browser with the same sections as on the PC: library with filters, emulators, screenshots and statistics.
-- Tap **Play on PC** and the game starts on your PC, handy when the PC is connected to a TV. Mark favorites, set a status or hide a game from the phone; game pages show playtime and Steam news.
+- Tap **Play on PC** and the game starts on your PC, handy when the PC is connected to a TV. Mark favorites, set a status or hide a game from the phone; game pages show playtime, achievements and Steam news.
 - Works on Android and iPhone, nothing to install. Use "Add to Home screen" to open it like an app.
 
 **Built for playing**
+- **Controller, keyboard and full screen**: browse and start games from the couch (see [Controls](#controls)).
+- **Open Ludora from anywhere** with a key you choose in **Settings → Shortcuts**: type a few letters, press Enter for the game's page and Enter again to play.
 - **Screenshots** with a hotkey (F10 by default, rebindable) and a soft shutter sound. Screenshots are sorted into one folder per game and can be browsed, copied and deleted inside the app.
 - Lives in the **system tray**: double-click to open, right-click to launch recent games. Optionally minimizes when a game starts, comes back when you close the game, and starts with Windows.
 - **Uninstall** opens the right uninstaller: Steam, Xbox, EA, GOG or the game's own.
@@ -58,6 +64,23 @@
 | Game page | Statistics |
 |---|---|
 | ![Game page](docs/screenshots/detail.png) | ![Statistics](docs/screenshots/stats.png) |
+
+## Controls
+
+| | Controller | Keyboard |
+|---|---|---|
+| Move | D-pad or left stick | Arrow keys |
+| Open / select | A | Enter |
+| Back | B | Esc |
+| Play | X | |
+| Favorite | Y | |
+| Game menu | Start | Right-click or the menu key |
+| Previous / next section | LB / RB | |
+| Scroll | Right stick | |
+| Search | | Ctrl+F, then Enter opens the first game |
+| Full screen | | F11 |
+
+The controller only works while Ludora is the active window, so it never gets in the way of a game.
 
 ## Install
 
@@ -84,6 +107,7 @@ This removes the app and its shortcuts. Your library, settings (`%APPDATA%\Ludor
 | Epic Games | Read from Epic's install manifests. Epic offers no official way for other apps to read playtime, so Ludora measures it. |
 | Xbox / Game Pass | Read from Windows' app packages. Connect your Microsoft account on the **Platforms** page for real Xbox playtime (optional). |
 | EA app, Ubisoft Connect, GOG | Read from Windows' registry. Ludora measures playtime. |
+| Riot Games, Battle.net, Rockstar Games | Read from Windows' list of installed programs and started through their own launcher. Ludora measures playtime. |
 | Emulators | Add the emulator's exe and your ROM folder on the **Emulators** page. |
 
 <details>
@@ -108,17 +132,27 @@ To show game info and artwork, it sends the **names of your installed games** (a
 - Wikipedia / Wikidata (for games that aren't on Steam),
 - the libretro thumbnail archive (`thumbnails.libretro.com`, emulator covers only).
 
-No other information about you or your PC is sent. You can switch this off any time in **Settings → General → Download game info and artwork from the internet**. When it's off, Ludora sends nothing on its own and shows games with their local icons. The installer shows this notice before installing.
+When you open the **Not installed** tab, Ludora reads the list of your games, family sharing included, from Steam's files on your PC. Steam (`api.steampowered.com`) is then asked for their names and covers; only their Steam app IDs are sent.
 
-Ludora also asks GitHub (`api.github.com`) whether a newer version exists, at start and every 6 hours. When there is one, a small **Update** badge appears in the top bar; one click downloads the installer from this repository's Releases page, installs it and restarts the app. Turn the check off in **Settings → General → Check for new Ludora versions**.
+No other information about you or your PC is sent. You can switch this off any time in **Settings → General → Download game info and pictures from the internet**. When it's off, Ludora sends nothing on its own and shows games with their local icons. The installer shows this notice before installing.
 
-The **phone remote** is off until you turn it on. When it's on, Ludora runs a small web server on your home network (port 47800). Only devices that scanned the QR code, which holds a random pairing code, can read your library or start games; **Reset pairing** disconnects them. Nothing goes through the internet.
+Ludora also asks GitHub (`api.github.com`) whether a newer version exists, at start and every 6 hours. When there is one, a small **Update** badge appears in the top bar; one click downloads the installer from this repository's Releases page, installs it and restarts the app. Turn the check off in **Settings → General → Check for new versions (GitHub)**.
 
-The Steam Web API (`api.steampowered.com`) is asked for your playtimes only if you add your own Steam Web API key. The key is stored encrypted on your PC and deleted when you disconnect.
+The **phone remote** is off until you turn it on. When it's on, Ludora runs a small web server on your home network (port 47800). Only devices that scanned the QR code, which holds a random pairing code, can read your library or start games; **Reset pairing** disconnects them. Your library never goes through the internet; the phone only loads achievement pictures from Steam (`steamstatic.com`).
+
+The Steam Web API (`api.steampowered.com`) is asked for your games and playtimes only if you add your own Steam Web API key. The key is stored encrypted on your PC and deleted when you disconnect.
+
+SteamGridDB (`steamgriddb.com`) is contacted only if you add your own key and click **SteamGridDB** on a game's edit page. It gets the name or Steam app ID of that game and nothing else. The key is stored encrypted on your PC, and you can delete it there at any time.
 
 Microsoft / Xbox Live is contacted only if you connect an Xbox account yourself. The sign-in token is stored encrypted on your PC and deleted when you disconnect.
 
 Your library, settings and screenshots stay in `%APPDATA%\Ludora` and your Pictures folder.
+
+## Your data
+
+- Playtime, statuses, collections and settings are saved in `%APPDATA%\Ludora`. A copy of each of the last 7 days is kept in its `backups` folder; if the library file is ever damaged, Ludora goes back to the newest copy by itself.
+- New PC, or reinstalling Windows? **Settings → Data → Save…** writes one backup file with your playtime, favorites, statuses, collections, own pictures and settings. **Restore…** reads it again; playtime never goes down. Accounts and keys are not in the file, so connect those again.
+- Something not working? `ludora.log` in the same folder lists the problems Ludora ran into. It never leaves your PC on its own; you can attach it to an [issue](https://github.com/yigittozdemirr/game-center/issues). **Settings → Data** opens the folder.
 
 ## Build from source
 

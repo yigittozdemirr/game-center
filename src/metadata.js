@@ -60,7 +60,7 @@ async function fetchWikiDetails(name, lang = 'tr') {
     const s = await wikiGet(`${WD}?action=wbsearchentities&search=${encodeURIComponent(term)}&language=en&uselang=en&type=item&limit=7&format=json`);
     const ids = (s.search || []).map((x) => x.id);
     if (!ids.length) continue;
-    const ents = (await wikiGet(`${WD}?action=wbgetentities&ids=${ids.join('|')}&props=claims|sitelinks|labels&languages=en|tr&format=json`)).entities || {};
+    const ents = (await wikiGet(`${WD}?action=wbgetentities&ids=${ids.join('|')}&props=claims|sitelinks|labels&languages=en|tr&languagefallback=1&format=json`)).entities || {}; // fallback: many names are only stored once for all languages ("mul"), e.g. Roblox
     const n = norm(term);
     const games = ids.map((id) => ents[id]).filter((e) => e?.sitelinks?.enwiki && claimValues(e, 'P31').some((v) => v.id === VIDEO_GAME));
     const lab = (e) => norm(e.labels?.en?.value || '');
@@ -77,7 +77,7 @@ async function fetchWikiDetails(name, lang = 'tr') {
   const ref = (p, max) => claimValues(hit, p).map((v) => v.id).filter(Boolean).slice(0, max);
   const genreIds = ref('P136', 4); const devIds = ref('P178', 2); const pubIds = ref('P123', 2);
   const all = [...genreIds, ...devIds, ...pubIds];
-  const labels = all.length ? (await wikiGet(`${WD}?action=wbgetentities&ids=${all.join('|')}&props=labels&languages=tr|en&format=json`)).entities || {} : {};
+  const labels = all.length ? (await wikiGet(`${WD}?action=wbgetentities&ids=${all.join('|')}&props=labels&languages=tr|en&languagefallback=1&format=json`)).entities || {} : {};
   const label = (id) => labels[id]?.labels?.[lang === 'en' ? 'en' : 'tr']?.value || labels[id]?.labels?.en?.value;
   const cap = (s) => (s ? s.charAt(0).toLocaleUpperCase(lang === 'en' ? 'en' : 'tr') + s.slice(1) : s);
 
@@ -99,20 +99,36 @@ async function fetchWikiDetails(name, lang = 'tr') {
   };
 }
 
+// Same game under a longer title? Only a subtitle ("The Witcher 3" / "The Witcher 3: Wild Hunt") or an edition
+// ("Control" / "CONTROL Ultimate Edition") may be added. "Minecraft" is not "Minecraft Dungeons II".
+const EDITION = /^(the )?(complete|definitive|ultimate|deluxe|standard|gold|premium|enhanced|legacy|anniversary|legendary|special|goty|game of the year|remastered|director'?s cut|digital|[\w' ]+ edition)\b/i;
+const EXTRA = /soundtrack|season pass|year pass|\bdlc\b|\bdemo\b|playtest|dedicated server|toolkit|redkit|creation kit|\bsdk\b|upgrade|art ?book/i;
+function sameGame(a, b) {
+  const [short, long] = norm(a).length <= norm(b).length ? [a, b] : [b, a];
+  const n = norm(short);
+  if (!n) return false;
+  if (norm(long) === n) return true;
+  const text = String(long).replace(/[™®©]/g, '');
+  let i = 0;
+  let seen = '';
+  while (i < text.length && seen.length < n.length) seen += norm(text[i++]);
+  const rest = text.slice(i);
+  return seen === n && !EXTRA.test(rest) && (/^\s*[:(–—-]/.test(rest) || EDITION.test(rest.trim()));
+}
+
 // Names not on Steam (e.g. "ASBR") won't match; the user can pick the right page with "Search Steam".
 async function findSteamId(name) {
-  const r = await getJson(`${STORE}/api/storesearch/?term=${encodeURIComponent(name)}&l=turkish&cc=TR`);
-  const items = r.items || [];
-  const n = norm(name);
-  const hit = items.find((i) => norm(i.name) === n)
-    || items.find((i) => { const m = norm(i.name); return m.length > 2 && (m.startsWith(n) || n.startsWith(m)); });
+  const items = await storeSearch(name.replace(/[^\p{L}\p{N}'.&]+/gu, ' ').trim() || name); // "Hollow Knight - Silksong" finds nothing with the dash
+  const hit = items.find((i) => norm(i.name) === norm(name)) || items.find((i) => sameGame(name, i.name));
   return hit ? String(hit.id) : null;
 }
 
+// English and the US store: the games' names on this PC are English too, and nothing is missing for regional reasons
+const storeSearch = async (term) => (await getJson(`${STORE}/api/storesearch/?term=${encodeURIComponent(term)}&l=english&cc=US`)).items || [];
+
 // For manual matching by the user: raw Steam store search results
 async function searchSteam(term) {
-  const r = await getJson(`${STORE}/api/storesearch/?term=${encodeURIComponent(term)}&l=turkish&cc=TR`);
-  return (r.items || []).filter((i) => i.type === 'app').slice(0, 10).map((i) => ({ id: String(i.id), name: i.name, image: i.tiny_image || '' }));
+  return (await storeSearch(term)).filter((i) => i.type === 'app').slice(0, 10).map((i) => ({ id: String(i.id), name: i.name, image: i.tiny_image || '' }));
 }
 
 async function fetchSteamDetails(appId, lang = 'tr') {
@@ -124,7 +140,7 @@ async function fetchSteamDetails(appId, lang = 'tr') {
     lang,
     title: d.name,
     type: d.type,
-    isSoftware: d.type !== 'game' || (d.genres || []).some((g) => +g.id >= 51 && +g.id <= 60), // 51-60: Steam's software genres
+    isSoftware: !['game', 'demo', 'mod', 'episode'].includes(d.type) || (d.genres || []).some((g) => +g.id >= 51 && +g.id <= 60), // 51-60: Steam's software genres
     description: d.short_description || '',
     genres: (d.genres || []).map((g) => g.description),
     developers: d.developers || [],
@@ -152,11 +168,15 @@ async function fetchSteamNews(appId) {
   }));
 }
 
+// By content, not by name: a link to a web page instead of the picture on it must not be saved as an image
+const isImage = (b) => (b[0] === 0xff && b[1] === 0xd8) || b.toString('latin1', 0, 4) === '\x89PNG' || b.toString('latin1', 0, 4) === 'GIF8'
+  || (b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') || /^ftyp(avif|avis)/.test(b.toString('latin1', 4, 12));
+
 async function download(url, file, headers) {
   const r = await fetch(url, { headers, signal: AbortSignal.timeout(30000) });
   if (!r.ok) return false;
   const buf = Buffer.from(await r.arrayBuffer());
-  if (buf.length < 1000) return false; // Steam sometimes returns an empty/placeholder image
+  if (buf.length < 1000 || !isImage(buf)) return false; // Steam sometimes returns an empty/placeholder image
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, buf);
   return true;
@@ -225,19 +245,12 @@ function palette(buf, width, height) {
   return { primary, secondary, average: avg };
 }
 
-// "1.10.0" > "1.9.2"
-function isNewer(a, b) {
-  const pa = String(a).split('.').map((x) => parseInt(x, 10) || 0);
-  const pb = String(b).split('.').map((x) => parseInt(x, 10) || 0);
-  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
-  return false;
-}
-
 // Optional, with the user's own Steam Web API key: playtimes from Steam's servers, which are newer than
 // localconfig.vdf (Steam writes that file late). Needs "Game details" set to public in the Steam profile.
 // Errors never include the URL, so the key can't end up in a log.
-async function fetchSteamPlaytimes(key, steamId) {
-  const url = `https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key=${encodeURIComponent(key)}&steamid=${encodeURIComponent(steamId)}&include_played_free_games=1&format=json`;
+// names: also the games' names (a bigger answer)
+async function fetchSteamPlaytimes(key, steamId, names = false) {
+  const url = `https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key=${encodeURIComponent(key)}&steamid=${encodeURIComponent(steamId)}&include_played_free_games=1${names ? '&include_appinfo=1' : ''}&format=json`;
   let r;
   try { r = await fetch(url, { signal: AbortSignal.timeout(15000) }); } catch { throw new Error('E_STEAM_API'); }
   if (r.status === 401 || r.status === 403) throw new Error('E_STEAM_KEY');
@@ -245,8 +258,75 @@ async function fetchSteamPlaytimes(key, steamId) {
   const res = (await r.json().catch(() => ({}))).response || {};
   if (!res.games && !res.game_count) throw new Error('E_STEAM_PRIVATE'); // private profiles get an empty response
   return (res.games || []).map((g) => ({
-    appId: String(g.appid), playtime: g.playtime_forever || 0, playtime2wks: g.playtime_2weeks || 0, lastPlayed: (g.rtime_last_played || 0) * 1000,
+    appId: String(g.appid), ...(names && { name: g.name }), playtime: g.playtime_forever || 0, playtime2wks: g.playtime_2weeks || 0, lastPlayed: (g.rtime_last_played || 0) * 1000,
   }));
 }
 
-module.exports = { fetchSteamPlaytimes, isNewer, WIKI_HEADERS, fetchSteamNews, findSteamId, searchSteam, fetchWikiDetails, fetchSteamDetails, fetchSteamImages, download, palette };
+// What Steam says about apps, no key needed: { appId: { name, game, cover, share } }. share: false if its maker doesn't let families share it.
+// At most 100 at a time: the numbers are part of the address, and Steam refuses longer ones.
+// {}: Steam has no name for it. Not in the answer at all: couldn't be found out this time.
+const NOT_FOR_PLAYERS = /\b(pts|test|beta|experimental|staging|benchmark)\b|^spacewar$|^steam /i; // e.g. "PUBG: Test Server"
+async function fetchSteamApps(ids) {
+  const get = async (address) => {
+    const r = await fetch(`https://api.steampowered.com/${address}`, { signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error(`${r.status} Steam`);
+    return (await r.json()).response || {};
+  };
+  const input = { ids: ids.map((id) => ({ appid: +id })), context: { language: 'english', country_code: 'US' }, data_request: { include_assets: true } };
+  const apps = {};
+  const unsure = []; // no longer in the store, or only a page there: Steam's community knows what those are
+  for (const x of (await get(`IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(JSON.stringify(input))}`)).store_items || []) {
+    const { library_capsule: file, asset_url_format: at } = x.assets || {};
+    if (!x.name || x.type === 14) unsure.push(x.id);
+    apps[x.id] = { name: x.name || '', game: !x.type || x.type === 2 /* a mod */, cover: file && at ? `${ASSETS}/${at.replace('${FILENAME}', file)}` : `${CDN}/${x.id}/library_600x900.jpg`, share: x.categories?.feature_categoryids?.includes(62) };
+  }
+  if (!unsure.length) return apps;
+  const list = await get(`ICommunityService/GetApps/v1/?${unsure.map((id, i) => `appids[${i}]=${id}`).join('&')}`).catch(() => null);
+  for (const id of unsure) {
+    const x = list?.apps?.find((a) => a.appid === id);
+    if (!list) delete apps[id];
+    else apps[id] = x?.name ? { ...apps[id], name: apps[id].name || x.name, game: x.app_type === 1 && !NOT_FOR_PLAYERS.test(x.name) } : {};
+  }
+  return apps;
+}
+
+// ---------- SteamGridDB: covers, banners and logos made by players (needs the user's own free key) ----------
+const GRID = { cover: 'grids', hero: 'heroes', logo: 'logos' };
+async function grid(key, address) {
+  let r;
+  try { r = await fetch(`https://www.steamgriddb.com/api/v2/${address}`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15000) }); } catch { throw new Error('E_GRID'); }
+  if (r.status === 401) throw new Error('E_GRID_KEY');
+  if (r.status === 404) return []; // game not known there
+  if (!r.ok) throw new Error('E_GRID');
+  return (await r.json().catch(() => ({}))).data || [];
+}
+// Best rated first. Steam games are found by their number, others by name.
+async function fetchGridImages(key, kind, name, steamAppId) {
+  const filter = `?types=static${kind === 'cover' ? '&dimensions=600x900' : ''}`;
+  let list = steamAppId ? await grid(key, `${GRID[kind]}/steam/${steamAppId}${filter}`) : [];
+  if (!list.length) {
+    const hits = await grid(key, `search/autocomplete/${encodeURIComponent(name)}`);
+    const hit = hits.find((x) => sameGame(name, x.name)) || hits[0];
+    if (hit) list = await grid(key, `${GRID[kind]}/game/${hit.id}${filter}`);
+  }
+  return list.filter((x) => x.url && x.thumb).slice(0, 40).map((x) => ({ url: x.url, thumb: x.thumb }));
+}
+
+// Wikipedia says "Action role-playing game" where Steam says "Action" and "RPG". Steam's words are used, so a genre has one name in the library;
+// what Steam has no word for is only kept when there is nothing else.
+const GENRES = [
+  [/aksiyon|action|souls|nişancı|shooter|dövüş|fighting/i, 'Aksiyon', 'Action'],
+  [/macera|adventure/i, 'Macera', 'Adventure'],
+  [/rol yapma|role-playing|\brpg|souls/i, 'RYO', 'RPG'],
+  [/strateji|strategy|taktik|tactic/i, 'Strateji', 'Strategy'],
+  [/simülasyon|simülatör|simulation|simulator/i, 'Simülasyon', 'Simulation'],
+  [/yarış|racing/i, 'Yarış', 'Racing'],
+  [/\bspor|\bsport/i, 'Spor', 'Sports'],
+  [/devasa çok oyunculu|massively multiplayer/i, 'Devasa Çok Oyunculu', 'Massively Multiplayer'],
+];
+function steamGenres(names, lang) {
+  const known = GENRES.filter(([re]) => names.some((x) => re.test(x))).map(([, tr, en]) => (lang === 'en' ? en : tr));
+  return known.length ? known : names.map((x) => x.replace(/ (video )?(oyunu|oyun|game)$/i, ''));
+}
+
+module.exports = { steamGenres, fetchSteamPlaytimes, fetchSteamApps, fetchGridImages, WIKI_HEADERS, fetchSteamNews, sameGame, isImage, findSteamId, searchSteam, fetchWikiDetails, fetchSteamDetails, fetchSteamImages, download, palette };

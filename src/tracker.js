@@ -25,7 +25,11 @@ const GENERIC = new Set([
   'unins000.exe', 'unins001.exe', 'uninstall.exe', 'uninstaller.exe', 'uninst.exe', 'setup.exe', 'updater.exe', 'launcher.exe',
   'ue4prereqsetup_x64.exe', 'ueprereqsetup_x64.exe', 'cefprocess.exe', 'qtwebengineprocess.exe', 'notification_helper.exe',
   'steamerrorreporter.exe', 'steamerrorreporter64.exe', 'oalinst.exe', 'physx.exe', 'touchup.exe', 'cleanup.exe',
+  'gamelaunchhelper.exe', 'steam.exe', 'epicgameslauncher.exe', 'battle.net.exe', 'riotclientservices.exe', 'goggalaxy.exe', 'galaxyclient.exe', 'upc.exe', 'eadesktop.exe',
 ]);
+// Common tools some games bring along. The same tool runs for other reasons too (any Java or Python program),
+// so it only stands for the game if the folder has nothing better.
+const TOOL = /^(python\w*|javaw?|node|nw|electron|dotnet|cmd|powershell|ffmpeg|ffprobe|7za?|curl|git|adb|chrome|firefox|msedgewebview2|dosbox|scummvm|cefsharp.*|.*subprocess)\.exe$/;
 // Launcher helpers copied into game folders run on their own while the launcher is open
 // (e.g. Fortnite ships EpicWebHelper.exe, which the Epic Games Launcher also runs), so they must not count.
 const HELPER = /webhelper|crashhandler|crashreport|crashpad|errorreporter|uninstall|unins\d|setup|redist|prereq|anticheat|battleye|beservice|launcherhelper/;
@@ -47,23 +51,33 @@ async function listExes(dir, { depth = 4, max = 20000 } = {}) {
     }
   };
   await walk(dir, 0);
-  return out;
+  const own = [...out].filter((n) => !TOOL.test(n));
+  return own.length ? new Set(own) : out;
 }
 
-// "tasklist /fo csv /nh" output -> running exe names (lowercase)
+// "tasklist /fo csv /nh" output -> Map(running exe name in lowercase -> process IDs)
 function parseTasklist(text) {
-  const names = new Set();
+  const names = new Map();
   for (const line of String(text).split(/\r?\n/)) {
-    const m = line.match(/^"([^"]+)"/);
-    if (m) names.add(m[1].toLowerCase());
+    const m = line.match(/^"([^"]+)","(\d+)"/);
+    if (!m) continue;
+    const n = m[1].toLowerCase();
+    if (!names.has(n)) names.set(n, []);
+    names.get(n).push(+m[2]);
   }
   return names;
 }
 
-function runningExeNames() {
+// Costs about 0.4 s of CPU each time, so it is only called when alive() can't answer
+function runningExes() {
   return new Promise((resolve) => {
     execFile('tasklist', ['/fo', 'csv', '/nh'], { windowsHide: true, maxBuffer: 8 << 20, timeout: 15000 }, (err, out) => resolve(err ? null : parseTasklist(out)));
   });
+}
+
+// Is this process still there? A single system call: practically free, also for games with anti-cheat (EPERM = exists)
+function alive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
 
 // names: running exe names; games: [{ key, exes: Set }]; rank(key): if the same exe name is in several games,
@@ -83,4 +97,23 @@ function minutesSince(days = {}, sinceMs) {
   return Math.round(Object.entries(days).filter(([d]) => d >= from).reduce((a, [, ms]) => a + ms, 0) / 60000);
 }
 
-module.exports = { safeDir, listExes, isHelper, parseTasklist, runningExeNames, matchRunning, dayOf, minutesSince, GENERIC };
+// The last n days with playtime -> { "2026-12-29": minutes }
+function lastDays(days = {}, n = 14) {
+  const from = dayOf(Date.now() - (n - 1) * 864e5);
+  return Object.fromEntries(Object.entries(days).filter(([d, ms]) => d >= from && ms >= 30000).map(([d, ms]) => [d, Math.round(ms / 60000)]));
+}
+
+// The last 12 months for the calendar: minutes per day, the longest run of days in a row and the most played game
+// games: [{ name, days: { "2026-12-29": ms } }]
+function lastYear(games) {
+  const sum = {};
+  for (const g of games) for (const [d, ms] of Object.entries(g.days || {})) sum[d] = (sum[d] || 0) + ms;
+  const days = lastDays(sum, 365);
+  const noon = new Date().setHours(12, 0, 0, 0); // so the change to summer time can't skip or repeat a day
+  let streak = 0;
+  for (let i = 364, run = 0; i >= 0; i--) { run = days[dayOf(noon - i * 864e5)] ? run + 1 : 0; streak = Math.max(streak, run); }
+  const top = games.map((g) => ({ name: g.name, minutes: Object.values(lastDays(g.days, 365)).reduce((a, m) => a + m, 0) })).filter((g) => g.name && g.minutes).sort((a, b) => b.minutes - a.minutes)[0] || null;
+  return { days, streak, top };
+}
+
+module.exports = { lastYear, lastDays, safeDir, listExes, isHelper, parseTasklist, runningExes, alive, matchRunning, dayOf, minutesSince };

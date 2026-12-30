@@ -7,15 +7,18 @@ Oyun bilgilerini ve görsellerini göstermek için kurulu oyunlarının adların
   - Steam mağazası (store.steampowered.com, api.steampowered.com, steamstatic.com),
   - Vikipedi / Wikidata (Steam'de olmayan oyunlar için),
   - libretro küçük resim arşivi (thumbnails.libretro.com, sadece emülatör kapakları).
+"Kurulu değil" sekmesini açtığında Ludora oyunlarının listesini (aile paylaşımı dahil) Steam'in bu bilgisayardaki dosyalarından okur, adlarını ve kapaklarını Steam'den (api.steampowered.com) ister; sadece Steam numaraları gönderilir.
 Seninle ya da bilgisayarınla ilgili başka hiçbir bilgi gönderilmez.
 
-Bunu istediğin zaman kapatabilirsin: Ayarlar > Genel > "Oyun bilgilerini ve görsellerini internetten indir". Kapalıyken Ludora kendiliğinden hiçbir şey göndermez; oyunlar kendi ikonlarıyla gösterilir.
+Bunu istediğin zaman kapatabilirsin: Ayarlar > Genel > "Oyun bilgilerini ve resimlerini internetten indir". Kapalıyken Ludora kendiliğinden hiçbir şey göndermez; oyunlar kendi ikonlarıyla gösterilir.
 
-Ludora ayrıca açılışta ve 6 saatte bir GitHub'a (api.github.com) yeni bir Ludora sürümü olup olmadığını sorar. Sadece bu istek gönderilir; Ayarlar > Genel > "Yeni Ludora sürümlerini denetle" ile kapatabilirsin.
+Ludora ayrıca açılışta ve 6 saatte bir GitHub'a (api.github.com) yeni bir Ludora sürümü olup olmadığını sorar. Sadece bu istek gönderilir; Ayarlar > Genel > "Yeni sürümleri denetle (GitHub)" ile kapatabilirsin.
 
-Telefondan kontrol, Ayarlar'dan sen açana kadar kapalıdır. Açıkken Ludora ev ağında küçük bir web sunucusu çalıştırır (port 47800); sadece QR koddaki eşleşme kodunu bilen cihazlar kullanabilir. İnternet üzerinden hiçbir şey geçmez.
+Telefondan kontrol, Ayarlar'dan sen açana kadar kapalıdır. Açıkken Ludora ev ağında küçük bir web sunucusu çalıştırır (port 47800); sadece QR koddaki eşleşme kodunu bilen cihazlar kullanabilir. Kütüphanen internet üzerinden geçmez; telefon sadece başarım resimlerini Steam'den (steamstatic.com) yükler.
 
-Steam Web API'ye (api.steampowered.com) oynama sürelerin için sadece sen kendi Steam Web API anahtarını eklersen sorulur. Anahtar bilgisayarında şifreli saklanır ve bağlantıyı kaldırınca silinir.
+Steam Web API'ye (api.steampowered.com) oyunların ve oynama sürelerin için sadece sen kendi Steam Web API anahtarını eklersen sorulur. Anahtar bilgisayarında şifreli saklanır ve bağlantıyı kaldırınca silinir.
+
+SteamGridDB'ye (steamgriddb.com) sadece sen kendi anahtarını ekleyip orada resim ararsan bağlanılır. Oraya o oyunun adı ya da Steam numarası gider. Anahtar bilgisayarında şifreli saklanır; istediğin zaman silebilirsin.
 
 Microsoft / Xbox Live'a sadece sen bir Xbox hesabı bağlarsan bağlanılır. Giriş belirteci bilgisayarında şifreli saklanır ve bağlantıyı kaldırınca silinir.
 
