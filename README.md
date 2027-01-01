@@ -22,7 +22,7 @@
 
 **One library, every launcher**
 - Finds installed games automatically: Steam, Epic Games, Xbox / Game Pass, EA app, Ubisoft Connect, GOG, Riot Games, Battle.net, Rockstar Games and Roblox.
-- Anything else: click **Add game** or drag a game, a shortcut or several of them onto the window. Whole folders of shortcuts work too.
+- Anything else: click **Add game** or drag a game, a shortcut or several of them onto the window. Whole folders of shortcuts work too. When the game behind a shortcut is uninstalled, it leaves the library by itself and the shortcut file stays where it is.
 - An **Emulators** tab (PCSX2, DuckStation, Dolphin, PPSSPP, RPCS3, Cemu, Ryujinx, mGBA, melonDS, RetroArch and more) that lists your ROMs as games.
 - A **Not installed** tab for the Steam games you could play but don't have on this PC: your own and those shared by your Steam family, each with an **Install** button. They stay out of your library, and no key or sign-in is needed. Hide the ones you never want to see; typing a hidden game's full name in the search box brings it back.
 - Games launch through their own platform, exactly as before. Games you install or remove while Ludora is open appear or disappear on their own.

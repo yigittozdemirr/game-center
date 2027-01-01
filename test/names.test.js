@@ -34,3 +34,8 @@ test('search ignores capitals, accents and the Turkish i', () => {
   assert.ok(!fold('Hades').includes(fold('portal')));
   assert.equal(esc('<b a="1">&\'</b>'), '&lt;b a=&quot;1&quot;&gt;&amp;&#39;&lt;/b&gt;');
 });
+
+test("Electron's Notification class stays out: its Start menu shortcut puts Electron's icon on the taskbar", () => {
+  const dir = path.join(__dirname, '../src');
+  for (const f of fs.readdirSync(dir)) assert.doesNotMatch(fs.readFileSync(path.join(dir, f), 'utf8'), /new Notification\(/, f);
+});

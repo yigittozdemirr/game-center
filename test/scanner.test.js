@@ -109,7 +109,7 @@ test('names in other scripts stay different games', () => {
   assert.equal(norm('Pokémon Café'), 'pokemoncafe');
 });
 
-test('added files get a readable name; folder games keep the key their playtime is stored under', (t) => {
+test('added files get a readable name; folder games keep the key their playtime is stored under', async (t) => {
   assert.equal(niceName('D:\\Hollow Knight\\hollow_knight.exe'), 'Hollow Knight');
   assert.equal(niceName('D:\\Some Game\\bin\\win64\\game.exe'), 'Some Game');
   assert.equal(niceName('D:\\Foo\\Binaries\\Win64\\Foo-Win64-Shipping.exe'), 'Foo');
@@ -119,8 +119,8 @@ test('added files get a readable name; folder games keep the key their playtime 
   fs.mkdirSync(dir);
   const exe = path.join(dir, 'Game-Win64-Shipping.exe');
   fs.writeFileSync(exe, '');
-  assert.equal(combine({ folders: [dir] }, [], () => ({}))[0].key, 'file:gamewin64shipping');
-  const [added] = combine({ files: [exe, path.join(dir, 'deleted.exe')], off: ['steam'] }, [], () => ({}));
+  assert.equal((await combine({ folders: [dir] }, [], () => ({}))).games[0].key, 'file:gamewin64shipping');
+  const { games: [added] } = await combine({ files: [exe, path.join(dir, 'deleted.exe')], off: ['steam'] }, [], () => ({}));
   assert.deepEqual([added.key, added.name, added.added], ['file:coolgame', 'Cool Game', exe]);
 });
 
@@ -177,7 +177,7 @@ test("Steam's own files on this PC give artwork and achievements; a game still d
   const epic = path.join(steam, 'epic');
   fs.mkdirSync(epic);
   for (const [n, more] of [['Done', {}], ['Loading', { bIsIncompleteInstall: true }], ['Tool', { AppCategories: ['software'] }]]) fs.writeFileSync(path.join(epic, n + '.item'), JSON.stringify({ AppName: n, AppCategories: ['games'], ...more }));
-  assert.deepEqual(scanEpic(epic).map((g) => g.name), ['Done']);
+  assert.deepEqual(scanEpic(epic).map((g) => [g.name, g.tool]), [['Done', false], ['Tool', true]]);
 });
 
 test('Steam games that are not on this PC: installed ones, tools and software are left out', (t) => {
@@ -190,7 +190,9 @@ test('Steam games that are not on this PC: installed ones, tools and software ar
   manifest(3, 'Downloading', 1026);
   const here = steamManifests(steam);
   assert.deepEqual(here.map((m) => [m.id, m.installed]), [['1', true], ['2', true], ['3', false]]);
-  assert.deepEqual(scanSteam(steam).map((g) => g.key), ['steam:1', 'steam:2']);
+  manifest(431960, 'Wallpaper Engine', 4);
+  assert.deepEqual(scanSteam(steam).map((g) => [g.key, g.tool]), [['steam:1', false], ['steam:2', false], ['steam:431960', true]]);
+  assert.deepEqual(merge([], scanSteam(steam)).map((g) => g.key), ['steam:1', 'steam:2']);
 
   const owned = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'].map((appId) => ({ appId, playtime: +appId, lastPlayed: 0, family: +appId > 8 }));
   owned[7].name = 'Name from the account';
@@ -201,4 +203,61 @@ test('Steam games that are not on this PC: installed ones, tools and software ar
     { id: '8', name: 'Name from the account', playtime: 8, lastPlayed: 0, family: false, cover: '', unfinished: false },
     { id: '9', name: 'From the family', playtime: 9, lastPlayed: 0, family: true, cover: '', unfinished: false },
   ]);
+});
+
+// A shortcut that stays behind in a folder when its game is uninstalled
+const WINDOWS = { key: 'xbox:Microsoft.WindowsCalculator_8wekyb3d8bbwe', tool: true }; // every Windows has store apps
+const shortcuts = (t, files) => {
+  const dir = tmp(t);
+  for (const [name, url] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), typeof url === 'string' ? `[InternetShortcut]\r\nURL=${url}\r\n` : '');
+  return { dir, readLink: (f) => files[path.basename(f)] };
+};
+
+test('the shortcut of an uninstalled game does not bring it back', async (t) => {
+  const { dir, readLink } = shortcuts(t, {
+    'Stardew Valley.url': 'steam://rungameid/413150',
+    'Portal 2.url': 'steam://rungameid/620',
+    'Fortnite.url': 'com.epicgames.launcher://apps/fn%3Aabc%3AFortnite?action=launch&silent=true',
+    'Fortnite (old).url': 'com.epicgames.launcher://apps/Fortnite?action=launch&silent=true',
+    'Far Cry 3.url': 'uplay://launch/46/0',
+    'LoL.lnk': { target: process.execPath, args: '--launch-product=league_of_legends --launch-patchline=live' },
+    'Witcher.lnk': { target: process.execPath /* the store's program, which stays */, args: '/command=runGame /gameId=1207664643 /path="C:\\GOG Games\\Witcher"' },
+    'Persona.lnk': { target: '', appUserModelId: 'SEGA.P5R_abc!P5R' },
+  });
+  const all = [
+    { key: 'steam:413150', name: 'Stardew Valley', source: 'steam' }, { key: 'steam:620', name: 'Portal 2', source: 'steam' }, { key: 'epic:Fortnite', name: 'Fortnite', source: 'epic' },
+    { key: 'ubisoft:46', name: 'Far Cry 3', source: 'ubisoft' }, { key: 'riot:league_of_legends.live', name: 'League of Legends', source: 'riot' },
+    { key: 'gog:1207664643', name: 'The Witcher', source: 'gog' }, { key: 'xbox:SEGA.P5R_abc', name: 'Persona 5 Royal', source: 'xbox' },
+  ];
+  const keys = async (platform) => (await combine({ folders: [dir] }, platform, readLink)).games.map((g) => g.key);
+  assert.deepEqual(await keys([...all, WINDOWS]), all.map((g) => g.key)); // each shortcut is its store's game, whatever it is called
+  for (const g of all) assert.deepEqual(await keys([...all.filter((x) => x !== g), WINDOWS]), all.filter((x) => x !== g).map((x) => x.key), `${g.key} is uninstalled`);
+  assert.deepEqual(await keys([WINDOWS]), []);
+  assert.equal((await keys([])).length, 7); // the registry could not be read: nothing is known, so nothing is hidden
+});
+
+test('a shortcut to a program is left out once the program is deleted', async (t) => {
+  const dir = tmp(t);
+  const exe = path.join(dir, 'Game', 'game.exe');
+  fs.mkdirSync(path.dirname(exe));
+  fs.writeFileSync(exe, '');
+  const unused = [...'ZYXWVUTSRQPONMLKJIHGFE'].find((d) => !fs.existsSync(`${d}:\\`));
+  const { dir: folder, readLink } = shortcuts(t, { 'Here.lnk': { target: exe }, 'Deleted.lnk': { target: path.join(dir, 'Gone', 'game.exe') }, 'Unplugged.lnk': { target: `${unused}:\\Games\\game.exe` } });
+  const names = (r) => r.games.map((g) => g.name).sort();
+  assert.deepEqual(names(await combine({ folders: [folder] }, [WINDOWS], readLink)), ['Here', 'Unplugged']); // a drive that is not connected comes back
+  const added = await combine({ files: [path.join(folder, 'Here.lnk'), path.join(folder, 'Deleted.lnk')] }, [WINDOWS], readLink);
+  assert.deepEqual([names(added), added.left], [['Here'], [path.join(folder, 'Deleted.lnk')]]);
+});
+
+test('shortcuts to things that are no store games stay', async (t) => {
+  const { dir, readLink } = shortcuts(t, {
+    'Wallpaper Engine.url': 'steam://rungameid/431960', // installed, but not a game
+    'My Emulator.url': 'steam://rungameid/12345678901234567890', // added to Steam by hand: Steam keeps no record of it
+    'Calculator.lnk': { target: '', appUserModelId: 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App' },
+    'Website.url': 'https://example.com/game',
+    'Old link.lnk': { target: '' },
+  });
+  const r = await combine({ folders: [dir] }, [{ key: 'steam:431960', name: 'Wallpaper Engine', source: 'steam', tool: true }, WINDOWS], readLink);
+  assert.deepEqual(r.games.map((g) => g.key).sort(), ['file:calculator', 'file:oldlink', 'file:website', 'steam:12345678901234567890', 'steam:431960']); // the keys their playtime is stored under
+  assert.ok(r.games.every((g) => g.source === 'shortcut'));
 });

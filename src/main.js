@@ -1,5 +1,5 @@
 const {
-  app, BrowserWindow, ipcMain, shell, dialog, nativeImage, nativeTheme, globalShortcut, desktopCapturer, screen, Notification, clipboard, ClipboardItem, Tray, Menu, protocol,
+  app, BrowserWindow, ipcMain, shell, dialog, nativeImage, nativeTheme, globalShortcut, desktopCapturer, screen, clipboard, ClipboardItem, Tray, Menu, protocol,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -330,11 +330,14 @@ const readPlatforms = () => new Promise((resolve, reject) => {
 // If games were installed/removed or Steam playtimes changed, send the whole list to the UI.
 let lastSig = '';
 let scanning = null;
+let leftovers = []; // shortcuts whose game was uninstalled
 function scan() {
   scanning ||= (async () => {
     try {
       const { platform, roms } = await readPlatforms();
-      const list = [...scanner.combine(config, platform, (f) => shell.readShortcutLink(f)), ...roms];
+      const { games, left } = await scanner.combine(config, platform, (f) => shell.readShortcutLink(f));
+      leftovers = left;
+      const list = [...games, ...roms];
       const sig = JSON.stringify(list);
       if (sig !== lastSig) {
         lastSig = sig;
@@ -594,9 +597,7 @@ async function takeShot() {
     let file = path.join(dir, `${stamp}.png`);
     for (let i = 2; fs.existsSync(file); i++) file = path.join(dir, `${stamp}_${i}.png`); // two in the same second
     await fs.promises.writeFile(file, src.thumbnail.toPNG());
-    const n = new Notification({ title: config.lang === 'en' ? 'Screenshot saved' : 'Ekran görüntüsü kaydedildi', body: path.relative(shotRoot(), file), silent: true }); // the UI's short shutter sound instead of Windows' notification sound
-    n.on('click', () => shell.showItemInFolder(file));
-    n.show();
+    notify(config.lang === 'en' ? 'Screenshot saved' : 'Ekran görüntüsü kaydedildi', path.relative(shotRoot(), file), () => shell.showItemInFolder(file));
     send('shots:new');
   } catch (e) {
     console.warn('Screenshot failed:', e.message);
@@ -879,11 +880,12 @@ ipcMain.handle('game:add', async (_e, paths) => {
   config.files = [...new Set([...config.files, ...files])];
   await rescan();
   const mine = scanned.filter((g) => files.includes(g.added));
-  const elsewhere = files.filter((f) => !mine.some((g) => g.added === f)); // the game is already there through a platform (e.g. Steam)
+  const elsewhere = files.filter((f) => !mine.some((g) => g.added === f)); // the game is already there through a platform (e.g. Steam), or it isn't installed
   config.files = config.files.filter((f) => !elsewhere.includes(f));
   cfg.now();
   const added = mine.filter((g) => !before.has(g.added)).map((g) => g.key);
-  return { added, already: files.length - added.length, games: scanned.map(view) };
+  const gone = files.filter((f) => leftovers.includes(f)).length;
+  return { added, gone, already: files.length - added.length - gone, games: scanned.map(view) };
 });
 ipcMain.handle('game:removeAdded', (_e, key) => {
   const g = find(key);
@@ -1282,7 +1284,21 @@ function createTray() {
   tray = new Tray(ICON || nativeImage.createEmpty()); // .ico path: Windows picks the right size for the display scale
   tray.on('click', showWindow);
   tray.on('double-click', showWindow);
+  tray.on('balloon-click', () => noteClicked());
   updateTray();
+}
+
+// Windows notification. Not Electron's Notification class: that one writes a Start menu shortcut called "Electron" with our
+// app ID, and Windows then shows its icon for Ludora on the taskbar (Ludora.exe is Electron's own file, see the README)
+let noteClicked = showWindow;
+function notify(title, content, onClick = showWindow) {
+  noteClicked = onClick;
+  tray?.displayBalloon({ title, content, iconType: 'none', noSound: true }); // a screenshot already has its own short shutter sound
+}
+// The test version 1.6.0 did leave such a shortcut
+function removeStrayShortcut() {
+  const file = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Electron.lnk');
+  try { if (shell.readShortcutLink(file).appUserModelId === APP_ID) fs.rmSync(file); } catch { /* there is none */ }
 }
 
 // Start with Windows: only in the installed build (in dev mode don't register electron.exe at startup)
@@ -1353,11 +1369,8 @@ function createWindow() {
       config.trayHintShown = true;
       cfg.soon();
       const en = config.lang === 'en';
-      new Notification({
-        title: en ? 'Ludora is still running' : 'Ludora arka planda çalışıyor',
-        body: en ? 'Playtime tracking and the screenshot key keep working. Right-click the tray icon to quit.' : 'Süre ölçümü ve ekran görüntüsü tuşu çalışmaya devam ediyor. Kapatmak için tepsideki simgeye sağ tıkla.',
-        silent: true,
-      }).show();
+      notify(en ? 'Ludora is still running' : 'Ludora arka planda çalışıyor',
+        en ? 'Playtime tracking and the screenshot key keep working. Right-click the tray icon to quit.' : 'Süre ölçümü ve ekran görüntüsü tuşu çalışmaya devam ediyor. Kapatmak için tepsideki simgeye sağ tıkla.');
     }
   });
   for (const ev of ['resize', 'move', 'maximize', 'unmaximize']) win.on(ev, rememberBounds);
@@ -1371,7 +1384,8 @@ function createWindow() {
 ipcMain.handle('window:fullscreen', (_e, on) => win.setFullScreen(on ?? !win.isFullScreen()));
 
 app.on('second-instance', showWindow); // opening it again (desktop shortcut etc.) shows the existing window
-app.setAppUserModelId('com.gamecenter.app'); // kept from the GameCenter days: notifications, taskbar grouping and the autostart entry stay the same
+const APP_ID = 'com.gamecenter.app';
+app.setAppUserModelId(APP_ID); // kept from the GameCenter days: notifications, taskbar grouping and the autostart entry stay the same
 app.on('before-quit', () => { quitting = true; });
 app.on('will-quit', () => { globalShortcut.unregisterAll(); saveAll(); });
 // don't quit when the window is hidden to the tray; only quit for real
@@ -1387,6 +1401,7 @@ app.whenReady().then(async () => {
     try { return new Response(await shotThumb(new URL(req.url).searchParams.get('p')), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'max-age=31536000' } }); } catch { return new Response(null, { status: 404 }); }
   });
   if (fromGameCenter && config.autostart) applyAutostart(); // the exe is now Ludora.exe: point the Windows startup entry at it
+  removeStrayShortcut();
   createWindow();
   createTray();
   setInterval(quietScan, 180000); // also scanned on focus; rarely in the background

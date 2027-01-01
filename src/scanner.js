@@ -116,10 +116,11 @@ function steamManifests(steamPath) {
   return out;
 }
 
+// tool: installed, but not a game. It never becomes a card itself; merge() needs to know that it is there
 function scanSteam(steamPath) {
   const stats = steamStats(steamPath);
-  return steamManifests(steamPath).filter((m) => m.installed && !NOT_A_GAME.test(m.name)).map((m) => ({
-    key: `steam:${m.id}`, name: m.name, source: 'steam', steamAppId: m.id, launch: `steam://rungameid/${m.id}`, installDir: m.dir, ...stats[m.id],
+  return steamManifests(steamPath).filter((m) => m.installed).map((m) => ({
+    key: `steam:${m.id}`, name: m.name, source: 'steam', steamAppId: m.id, launch: `steam://rungameid/${m.id}`, installDir: m.dir, tool: NOT_A_GAME.test(m.name), ...stats[m.id],
   }));
 }
 
@@ -176,7 +177,7 @@ function scanEpic(manifestDir = path.join(process.env.ProgramData || 'C:\\Progra
   for (const f of files) {
     let m;
     try { m = JSON.parse(readSafe(path.join(manifestDir, f))); } catch { continue; }
-    if (!m || !m.AppName || m.bIsIncompleteInstall || !(m.AppCategories || []).includes('games')) continue; // incomplete: still downloading
+    if (!m || !m.AppName || m.bIsIncompleteInstall) continue; // incomplete: still downloading
     games.push({
       key: `epic:${m.AppName}`,
       name: m.DisplayName || m.AppName,
@@ -184,6 +185,7 @@ function scanEpic(manifestDir = path.join(process.env.ProgramData || 'C:\\Progra
       launch: `com.epicgames.launcher://apps/${m.CatalogNamespace}%3A${m.CatalogItemId}%3A${m.AppName}?action=launch&silent=true`,
       installDir: m.InstallLocation,
       iconPath: m.InstallLocation && m.LaunchExecutable ? path.join(m.InstallLocation, m.LaunchExecutable) : undefined,
+      tool: !(m.AppCategories || []).includes('games'),
     });
   }
   return games;
@@ -247,6 +249,9 @@ const XBOX_KEY = 'HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software
 const iconFile = (s) => String(s || '').replace(/"/g, '').replace(/,-?\d+$/, '').trim() || undefined; // "C:\x.exe",0 -> C:\x.exe
 const xmlText = (s) => String(s).replace(/&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quot|apos));/gi, (_, d, h, n) => (n ? { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[n.toLowerCase()] : String.fromCodePoint(d ? +d : parseInt(h, 16))));
 
+const packageId = (p) => String(p.PackageID || p.id).split('_'); // Name_Version_Arch_ResourceId_PublisherId
+const packageFamily = (p) => `${packageId(p)[0]}_${packageId(p).pop()}`;
+
 function xboxFromPackages(packages) {
   const games = [];
   for (const p of packages) {
@@ -254,12 +259,11 @@ function xboxFromPackages(packages) {
     const cfg = root && readSafe(path.join(root, 'MicrosoftGame.config'));
     if (!cfg) continue;
     const manifest = readSafe(path.join(root, 'AppxManifest.xml')) || '';
-    const parts = String(p.PackageID || p.id).split('_'); // Name_Version_Arch_ResourceId_PublisherId
     const attr = (xml, re) => { const m = xml.match(re); return m ? xmlText(m[1]) : undefined; };
     games.push({
       name: attr(cfg, /DefaultDisplayName="([^"]+)"/) || p.DisplayName,
-      pkg: parts[0],
-      family: `${parts[0]}_${parts[parts.length - 1]}`,
+      pkg: packageId(p)[0],
+      family: packageFamily(p),
       appId: attr(manifest, /<Application[^>]*\sId="([^"]+)"/),
       dir: root,
       exe: attr(cfg, /<Executable[^>]*\sName="([^"]+)"/),
@@ -277,6 +281,7 @@ async function readLaunchers() {
   ]);
   return {
     xbox: xboxFromPackages(packages),
+    apps: packages.map(packageFamily),
     ea: uninstall.filter((e) => /EAInstaller/i.test(e.uninstall)).map((e) => ({ name: e.name, dir: e.dir, icon: e.icon })),
     ubi: ubi.map((x) => ({ id: x.id, dir: x.InstallDir })),
     gog: gog.map((x) => ({ id: x.id, name: pick(x, 'gameName'), dir: pick(x, 'path'), exe: pick(x, 'exe') })),
@@ -370,6 +375,7 @@ function fromLaunchers(raw, has = exists) {
       installDir: x.dir, iconPath: x.exe ? path.join(x.dir, x.exe) : undefined,
     });
   }
+  for (const family of list(raw.apps)) games.push({ key: `xbox:${family}`, tool: true });
   for (const x of list(raw.ea)) {
     const exe = String(x.icon || '').replace(/"/g, '').split(',')[0].trim();
     if (!x.name || !/\.exe$/i.test(exe) || !has(exe)) continue;
@@ -412,7 +418,20 @@ function niceName(file) {
   return dirs.findLast((d) => norm(d) === norm(name)) || (generic && dirs.pop()) || name;
 }
 
-// readLink(file) -> { target, icon } ; shell.readShortcutLink in Electron
+// What a store's own shortcut opens. It tells whether the store still has that game
+const STORE_LINKS = {
+  steam: /^steam:\/\/rungameid\/(\d{1,10})(?!\d)/i, // longer numbers are programs added to Steam by hand, without a record of their own
+  epic: /^com\.epicgames\.launcher:\/\/apps\/(?:[^?]*%3A)?([^?%]+)\?/i, // older shortcuts only have the last part
+  ubisoft: /^uplay:\/\/launch\/(\d+)/i,
+  riot: /--launch-product=(\S+) --launch-patchline=(\S+)/i,
+  gog: /\/gameId=(\d+)/i,
+  xbox: /(?:^|AppsFolder\\)([^\\/!\s]+)!/i,
+};
+function storeKey(link) {
+  for (const [store, re] of Object.entries(STORE_LINKS)) { const m = link.match(re); if (m) return `${store}:${m.slice(1).join('.')}`; }
+}
+
+// readLink(file) -> { target, args, icon, appUserModelId } ; shell.readShortcutLink in Electron
 function readItem(file, readLink) {
   const ext = path.extname(file).toLowerCase();
   const item = { name: niceName(file), launch: file, file };
@@ -421,13 +440,13 @@ function readItem(file, readLink) {
     const url = (txt.match(/^URL=(.+)$/m) || [])[1]?.trim() || '';
     item.iconPath = (txt.match(/^IconFile=(.+)$/m) || [])[1]?.trim();
     const steam = url.match(/^steam:\/\/rungameid\/(\d+)/i);
-    const epic = url.match(/^com\.epicgames\.launcher:\/\/apps\/[^?]*%3A([^?%]+)\?/i);
     if (steam) item.steamAppId = steam[1];
-    if (epic) item.epicApp = decodeURIComponent(epic[1]);
+    item.store = storeKey(url);
   } else if (ext === '.lnk') {
     try {
       const l = readLink(file);
       item.target = l.target || undefined;
+      item.store = storeKey(l.target ? `${l.target} ${l.args || ''}` : l.appUserModelId || ''); // Xbox/Store shortcuts have no target, only an app ID
       item.iconPath = (l.icon && fs.existsSync(l.icon) ? l.icon : undefined) || item.target;
     } catch { /* store shortcuts have no target; they are opened through the shortcut itself */ }
   } else {
@@ -450,13 +469,19 @@ const inside = (child, parent) => {
 };
 
 // A shortcut in an extra folder that belongs to an already found game merges with it; otherwise it becomes its own game.
+// If what it opens was uninstalled, only the shortcut is left (it.left): that is not a game any more.
 function merge(folderItems, platformGames) {
-  const byKey = new Map(platformGames.map((g) => [g.key, { ...g }]));
+  const here = new Set(platformGames.map((g) => g.key));
+  const readable = platformGames.some((g) => g.key.startsWith('xbox:')); // every Windows has store apps; none: the registry couldn't be read, so a missing game says nothing
+  const games = platformGames.filter((g) => !g.tool);
+  const byKey = new Map(games.map((g) => [g.key, { ...g }]));
   for (const it of folderItems) {
-    let key = it.steamAppId ? `steam:${it.steamAppId}` : it.epicApp ? `epic:${it.epicApp}` : null;
-    if (!key && it.target) key = platformGames.find((g) => inside(it.target, g.installDir))?.key;
+    it.left = it.gone || (!!it.store && readable && !here.has(it.store));
+    if (it.left) continue;
+    let key = byKey.has(it.store) || /^epic:/.test(it.store) ? it.store : it.steamAppId ? `steam:${it.steamAppId}` : null;
+    if (!key && it.target) key = games.find((g) => inside(it.target, g.installDir))?.key;
     // Xbox/Store shortcuts have no target; if a game with the same name exists, it's that one
-    if (!key) key = platformGames.find((g) => norm(g.name) === norm(it.name))?.key;
+    if (!key) key = games.find((g) => norm(g.name) === norm(it.name))?.key;
     if (key && byKey.has(key)) continue; // the launcher's own data is more accurate
     key ||= `file:${norm(it.added || !it.file ? it.name : baseName(it.file))}`; // folder games keep the key older versions gave them: their playtime is stored under it
     if (byKey.has(key) && !it.added) continue;
@@ -474,13 +499,26 @@ async function scanPlatforms() {
   return dropCopies([...scanSteam(steamPath), ...scanEpic(), ...fromLaunchers(launchers)]);
 }
 
+// true: not there, false: there, null: no answer. A network drive that is off takes 20 seconds to answer, the library doesn't wait for that
+const missing = (p) => Promise.race([
+  fs.promises.access(p).then(() => false, (e) => e.code === 'ENOENT'),
+  new Promise((r) => { setTimeout(r, 2000, null).unref(); }),
+]);
+
 // folders: extra folders; files: single games the user added; off: platforms that are switched off
-function combine({ folders = [], files = [], off = [] }, platform, readLink) {
+// -> games, left: shortcuts whose game was uninstalled
+async function combine({ folders = [], files = [], off = [] }, platform, readLink) {
   const items = [
     ...folders.flatMap((d) => scanFolder(d, readLink)),
     ...files.filter((f) => fs.existsSync(f)).map((f) => ({ ...readItem(f, readLink), added: f })),
   ];
-  return hideOff(merge(items, platform), off);
+  const drives = {}; // each is asked once. A program only counts as deleted if its drive is connected
+  await Promise.all(items.filter((it) => it.target).map(async (it) => {
+    const { root } = path.parse(it.target);
+    it.gone = await (drives[root] ??= missing(root)) === false && await missing(it.target) === true;
+  }));
+  const games = hideOff(merge(items, platform), off);
+  return { games, left: items.filter((it) => it.left).map((it) => it.file) };
 }
 
 // Disabled platforms are filtered AFTER merging: otherwise a Steam/Epic shortcut in an extra folder

@@ -1006,6 +1006,7 @@ const addGames = safe(async (files) => {
   render();
   if (r.added.length) toast(t('added', r.added.map((k) => S.games.find((g) => g.key === k).name).join(', ')));
   else if (r.already) toast(t('alreadyThere'));
+  else if (r.gone) toast(t('linkGone'), true);
   else if (files) toast(t('cantAdd'), true); // dropped something that is not a program
   if (r.added.length === 1) act.open(r.added[0]); // its picture or Steam match may need a hand
 });
