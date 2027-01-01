@@ -7,8 +7,9 @@ const STORE = 'https://store.steampowered.com';
 const ASSETS = 'https://shared.fastly.steamstatic.com/store_item_assets';
 const CDN = `${ASSETS}/steam/apps`;
 
-// Wikimedia asks clients to identify themselves (no personal data)
-const WIKI_HEADERS = { 'User-Agent': 'Ludora/1.0 (Windows desktop game launcher)', 'Api-User-Agent': 'Ludora/1.0 (Windows desktop game launcher)' };
+// Wikimedia asks programs to identify themselves (no personal data): 200 requests a minute with a web address in the name, 10 without
+const WIKI_NAME = `Ludora/${require('../package.json').version} (https://github.com/yigittozdemirr/game-center)`;
+const WIKI_HEADERS = { 'User-Agent': WIKI_NAME, 'Api-User-Agent': WIKI_NAME };
 
 async function getJson(url, headers) {
   const r = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });

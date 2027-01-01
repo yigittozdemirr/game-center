@@ -252,7 +252,9 @@ function openGame(key) {
   if (S.games.find((x) => x.key === key)?.source === 'steam') api(`/api/achievements?key=${encodeURIComponent(key)}`).then((a) => { S.ach[key] = a; if (S.detail === key) renderDetail(); }).catch(() => {});
 }
 
+let saved = 0; // changes the PC has confirmed
 function apply(v) {
+  saved++;
   const i = S.games.findIndex((x) => x.key === v.key);
   if (i >= 0) S.games[i] = v;
 }
@@ -332,9 +334,11 @@ function fail(e) {
 
 async function load() {
   if (!token) return render();
+  const before = saved;
   try {
     const d = await api(`/api/library?rev=${encodeURIComponent(S.rev)}`);
     $('#banner').hidden = true;
+    if (before !== saved) return; // asked before the last tap was saved: it would undo that tap on the screen. The next answer comes in 4 seconds
     if (!d && !S.error) return;
     S.error = null;
     if (!d) return render();
